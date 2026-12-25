@@ -263,15 +263,15 @@ mod tests {
         let resource = Path::new("/opt/anvil/resources");
         let exe = Path::new("/opt/anvil/server/bin");
         let candidates = server_dir_candidates(Some(resource), Some(exe));
-        let as_text: Vec<String> = candidates.iter().map(|p| p.to_string_lossy().into_owned()).collect();
-        assert_eq!(as_text[0], "/opt/anvil/resources/server");
-        assert_eq!(as_text[1], "/opt/anvil/server/bin/server");
-        assert_eq!(as_text[2], "/opt/anvil/server/bin/portable/server");
-        assert_eq!(as_text[3], "/opt/anvil/server/server");
-        assert_eq!(as_text[4], "/opt/anvil/server");
-        assert_eq!(as_text[5], "/opt/server");
-        // `/opt/anvil/server/bin/server` must appear only once.
-        let count = as_text.iter().filter(|p| *p == "/opt/anvil/server/bin/server").count();
+        // Compare with PathBuf joins so the test works with both `/` and `\` separators.
+        assert_eq!(candidates[0], resource.join("server"));
+        assert_eq!(candidates[1], exe.join("server"));
+        assert_eq!(candidates[2], exe.join("portable").join("server"));
+        assert_eq!(candidates[3], Path::new("/opt/anvil/server").join("server"));
+        assert_eq!(candidates[4], Path::new("/opt/anvil").join("server"));
+        assert_eq!(candidates[5], Path::new("/opt").join("server"));
+        // `exe/server` must appear only once.
+        let count = candidates.iter().filter(|p| **p == exe.join("server")).count();
         assert_eq!(count, 1);
     }
 
