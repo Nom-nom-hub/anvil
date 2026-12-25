@@ -1,0 +1,45 @@
+name: bootstrap-anvil
+on:
+  push:
+    paths:
+      - "anvil-src/**"
+permissions:
+  contents: write
+jobs:
+  assemble:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Assemble source from chunks
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$GITHUB_WORKSPACE"
+          if [ ! -d anvil-src ]; then echo "no chunks folder, nothing to do"; exit 0; fi
+          printf '%s\n' \
+            "55bd93aae10bd1f6e886fbf873ba10882b57adfba87ccf63220e6b6f8156fa8b  00.b64" \
+            "d100feb3185c85c5b087a54e5ec963e41458b8764caa5f72dc95ef020cb051fb  01.b64" \
+            "d07d919d421228874017da810def60bae3cdd9d222edcd0f2c7a5683b4997774  02.b64" \
+            "1f9eb4e820ad8929d0e417d3aaf6a44f3c0a655e25921e099ae79f37e13356c9  03.b64" \
+            "47239f45b2f04904a0a2871ce9caa8a82cf4694900bcbac0c510019fb4767727  04.b64" \
+            "56603e458e07fd16ca842fcdd02b992a68fe7978575651f4d5e187b1b65ec33e  05.b64" \
+            "595e5114947400f3497e37a7d4170b8c560ebcc674c5ede834a8fb21407c80d0  06.b64" \
+            "d6d2c7dc6297004664f42651066d64a62c6172654fdf380b3a0ab0e77855bdf9  07.b64" \
+            "fd9db26c55f72e573cb7698b53d819a4c6648ebe1bfb2bf3fdcac7bb76cf71b5  08.b64" \
+            "29be55ba620115552d322d3340703761361e72e3b07f443362dae1d68a9263c5  09.b64" \
+            "2072394bb934ec81f3c0bd6f004cff191d53e1d0367a1c23733827ad4e8dee00  10.b64" \
+            "b532770efd22eed3658af6134592ad1333f9b8bee3f3b039407a0d12b89fab6e  11.b64" > /tmp/sums.txt
+          for f in 00 01 02 03 04 05 06 07 08 09 10 11; do
+            if [ ! -f "anvil-src/$f.b64" ]; then echo "chunk $f not uploaded yet"; exit 0; fi
+          done
+          (cd anvil-src && sha256sum -c /tmp/sums.txt)
+          cat anvil-src/00.b64 anvil-src/01.b64 anvil-src/02.b64 anvil-src/03.b64 anvil-src/04.b64 anvil-src/05.b64 anvil-src/06.b64 anvil-src/07.b64 anvil-src/08.b64 anvil-src/09.b64 anvil-src/10.b64 anvil-src/11.b64 | base64 -d > /tmp/src.tar.xz
+          got=$(sha256sum /tmp/src.tar.xz | cut -d' ' -f1)
+          if [ "$got" != "f06eb6960d55397e54f8bc7d3224727522ee6b4ff4454791b62ec99817d53731" ]; then echo "archive checksum mismatch: $got"; exit 1; fi
+          tar -xJf /tmp/src.tar.xz -C .
+          rm -rf anvil-src
+          git config user.name Teck
+          git config user.email teck@users.noreply.github.com
+          git add -A
+          git commit -m "Add Anvil source: local MCP server builder with verified builds, inspector and packaging"
+          git push
