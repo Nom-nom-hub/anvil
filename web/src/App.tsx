@@ -505,7 +505,18 @@ export function App() {
               />
             ) : null}
 
-            {screen === "servers" ? <ServersScreen servers={servers} serversDir={serversDir} onOpen={openServer} onDelete={removeServer} onNew={() => go("build")} /> : null}
+            {screen === "servers" ? (
+              <ServersScreen
+                servers={servers}
+                serversDir={serversDir}
+                onOpen={openServer}
+                onDelete={removeServer}
+                onNew={() => go("build")}
+                onImported={async () => {
+                  await refreshServers();
+                }}
+              />
+            ) : null}
 
             {screen === "tools" ? <ToolsScreen meta={meta} tools={tools} loading={toolsLoading} error={toolsError} onGo={go} /> : null}
 
