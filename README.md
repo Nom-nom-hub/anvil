@@ -114,7 +114,7 @@ The test suite has no real external model calls and is deterministic:
 - Anthropic streaming and tool-use tests against the same stub
 - A full end-to-end build test that runs the real pipeline, `npm install`, `tsc`, the generated test suite, a real MCP inspector call against a local mock API, release checks, zip export and the fix-and-retry loop. This test needs network access for `npm install` in the generated project.
 
-GitHub Actions (`.github/workflows/ci.yml`) runs typecheck, build and tests on `ubuntu-latest` and `windows-latest`. On every push to `main`, the `release-windows` job also builds the Windows desktop app and attaches `anvil-windows.zip` to the release named after the version in `package.json` (currently `v0.2.1`).
+GitHub Actions (`.github/workflows/ci.yml`) runs typecheck, build and tests on `ubuntu-latest` and `windows-latest`. On every push to `main`, the `release-windows` job also builds the Windows desktop app and attaches `anvil-windows.zip` to the release named after the version in `package.json` (currently `v0.2.2`). Before the release is packed, the job checks that the NSIS install and the MSI payload contain the `server` folder, starts the built `portable/Anvil.exe` on the runner, waits for `/api/health` to answer `{"ok":true}`, checks that the window opened and went to the app, then closes it. If a runner has no WebView2 runtime, that launch check prints a warning and is skipped.
 
 ### Stub Ollama (development only)
 
@@ -124,13 +124,15 @@ Use real Ollama or a real API key for actual builds.
 
 ## Windows desktop app
 
-Download `anvil-windows.zip` from the [v0.2.1 release](https://github.com/Nom-nom-hub/anvil/releases/tag/v0.2.1).
+Download `anvil-windows.zip` from the [v0.2.2 release](https://github.com/Nom-nom-hub/anvil/releases/tag/v0.2.2).
 It holds the NSIS installer, the MSI, a portable folder and `README.md` with install steps.
 
 Anvil for Windows is a small Tauri 2 shell in `src-tauri/`:
 
-- On launch it picks a free local port, starts the bundled backend (`node.exe` + `dist-server/server/index.js`, started with `ANVIL_SHELL=1`), waits for `GET /api/health` to answer `{"ok":true}`, then loads the built UI from the same server. `startAnvilServer()` in `src/server/lifecycle.ts` is the same code path the browser dev server uses.
-- On quit it sends `POST /api/shutdown`, waits for the backend to stop, and kills it only if it does not exit.
+- The window opens at once on a dark startup screen (`web/public/shell.html`, embedded in the app) and says "Starting Anvil…". The shell then picks a free local port, finds the bundled server folder (`resource_dir()/server`, then next to the exe, then `portable/server`, then parent folders; `node.exe`, `dist-server/server/index.js` and `web/dist/index.html` must exist), and starts the backend (`node.exe` + `dist-server/server/index.js`, started with `ANVIL_SHELL=1`). The window goes to `http://127.0.0.1:<port>/` only after `GET /api/health` answers `{"ok":true}`. `startAnvilServer()` in `src/server/lifecycle.ts` is the same code path the browser dev server uses.
+- The shell waits up to 180 s for the health check and keeps the startup screen text updated meanwhile. If the backend exits during the wait, the shell starts it again on a fresh port, up to 2 times. If it still fails (or the server folder is missing), the window shows one plain sentence, the path of the log file, and **Retry** and **Quit** buttons.
+- Backend stdout/stderr and each startup step (chosen port, server folder, file checks, health checks) are appended to `%USERPROFILE%\Anvil\logs\backend.log`.
+- On quit it sends `POST /api/shutdown`, waits for the backend to stop, and kills it only if it does not exit. The shell's pure lookup and URL logic is in `src-tauri/src/shell_core.rs` with Rust unit tests, run on the Windows CI jobs with `cargo test --manifest-path src-tauri/Cargo.toml --lib`.
 - Model calls have no total wall-clock limit. A call is only stopped when the model sends nothing at all for 30 minutes (override with `ANVIL_MODEL_IDLE_MS`), or when the app cancels it. Commands in the build loop get generous limits (`BUILD_TIMEOUTS` in `src/server/build/verify.ts`: 15 min install, 5 min build, 5 min tests).
 - The window title is "Anvil" and the minimum size is 1100 x 720.
 - Data stays in `%USERPROFILE%\Anvil`: `servers\` for generated projects and `config.json` for provider settings (no keys). Keys go to the Windows Credential Manager, with `secrets.json` in the same folder as fallback.
