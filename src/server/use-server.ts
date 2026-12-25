@@ -52,7 +52,7 @@ export function targetFolder(target: UseTarget, env: NodeJS.ProcessEnv = process
 
 /** The entry written under mcpServers: the node command plus the real absolute launch script path. */
 export function serverCommand(dir: string): ServerUseEntry {
-  const entryPath = path.resolve(buildEntry(dir));
+  const entryPath = path.resolve(builtEntry(dir));
   if (!fs.existsSync(entryPath)) throw new Error("This server is not built yet. Rebuild it first.");
   return { command: "node", args: [entryPath] };
 }
