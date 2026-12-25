@@ -1,18 +1,19 @@
 # Checks that the built NSIS installer and the MSI package both contain the
-# bundled `server` folder (node.exe, the built server, the built UI and the
-# server dependencies). Runs on the windows-latest release job.
+# app exe and the bundled `server` folder (node.exe, the built server, the
+# built UI and the server dependencies). Runs on the windows-latest release job.
 #
 # Failures are written as ::error:: annotations so the exact reason is visible
 # from the checks API, not only in the step log.
 $ErrorActionPreference = "Stop"
 
 $bundle = "src-tauri/target/release/bundle"
+# Files relative to the `server` folder.
 $required = @(
-  "server/node.exe",
-  "server/dist-server/server/index.js",
-  "server/web/dist/index.html",
-  "server/web/dist/shell.html",
-  "server/node_modules/@modelcontextprotocol/sdk/package.json"
+  "node.exe",
+  "dist-server/server/index.js",
+  "web/dist/index.html",
+  "web/dist/shell.html",
+  "node_modules/@modelcontextprotocol/sdk/package.json"
 )
 
 function Describe([string]$dir) {
@@ -26,14 +27,22 @@ function Fail([string]$message) {
   throw $message
 }
 
-function Test-ServerFolder([string]$root, [string]$label) {
+# `$appRoot` is the folder that holds Anvil.exe and the `server` folder.
+function Test-ServerFolder([string]$appRoot, [string]$label) {
+  if (-not (Test-Path -PathType Leaf (Join-Path $appRoot "Anvil.exe"))) {
+    Fail "$label ($appRoot) has no Anvil.exe. Top level: [$(Describe $appRoot)]"
+  }
+  $server = Join-Path $appRoot "server"
+  if (-not (Test-Path -PathType Container $server)) {
+    Fail "$label ($appRoot) has no server folder. Top level: [$(Describe $appRoot)]"
+  }
   foreach ($rel in $required) {
-    $path = Join-Path $root $rel
+    $path = Join-Path $server $rel
     if (-not (Test-Path -PathType Leaf $path)) {
-      Fail "$label ($root) does not contain $rel. Top level: [$(Describe $root)]"
+      Fail "$label ($server) does not contain server/$rel. Server folder: [$(Describe $server)]"
     }
   }
-  Write-Host "OK $label contains the server folder ($($required.Count) files checked) at $root"
+  Write-Host "OK $label contains Anvil.exe and the server folder ($($required.Count) files checked) at $appRoot"
 }
 
 try {
@@ -75,14 +84,13 @@ try {
   $proc = Start-Process msiexec.exe -ArgumentList "/a", "`"$($msi.FullName)`"", "/qn", "TARGETDIR=`"$msiDir`"" -Wait -PassThru
   Write-Host "MSI administrative install exit code: $($proc.ExitCode)"
   if ($proc.ExitCode -ne 0) { Fail "MSI administrative install failed with exit code $($proc.ExitCode)" }
-  $msiNode = Get-ChildItem $msiDir -Recurse -Filter "node.exe" -ErrorAction SilentlyContinue |
-    Where-Object { $_.Directory.Name -eq "server" } | Select-Object -First 1
-  if (-not $msiNode) {
-    Fail "The MSI payload does not contain server\node.exe. Extracted: $(Describe $msiDir)"
+  $msiExe = Get-ChildItem $msiDir -Recurse -Filter "Anvil.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
+  if (-not $msiExe) {
+    Fail "The MSI payload does not contain Anvil.exe. Extracted: $(Describe $msiDir)"
   }
-  Write-Host "MSI payload server folder: $($msiNode.DirectoryName)"
-  Test-ServerFolder $msiNode.DirectoryName "The MSI payload"
-  Write-Host "VERIFY INSTALLERS PASSED: NSIS install and MSI payload both contain the server folder."
+  Write-Host "MSI payload app folder: $($msiExe.DirectoryName)"
+  Test-ServerFolder $msiExe.DirectoryName "The MSI payload"
+  Write-Host "VERIFY INSTALLERS PASSED: NSIS install and MSI payload both contain Anvil.exe and the server folder."
 } catch {
   Write-Host "VERIFY INSTALLERS FAILED: $($_.Exception.Message)"
   exit 1
