@@ -108,6 +108,27 @@ export function listProjectFiles(projectDir: string, max = 400): string[] {
   return output;
 }
 
+/**
+ * Removes one server folder under the Anvil data folder (`<AnvilHome>/servers/<slug>`).
+ * The slug is validated and the resolved folder must be a direct child of the servers
+ * folder that is a real directory, not a symlink, so nothing outside the data folder
+ * can be removed.
+ */
+export function deleteServer(slug: string): void {
+  if (!SLUG_RE.test(slug)) throw new Error("Invalid server name.");
+  const root = path.resolve(serversDir());
+  const dir = path.resolve(root, slug);
+  if (path.dirname(dir) !== root || dir === root) throw new Error("Invalid server name.");
+  let stat: fs.Stats;
+  try {
+    stat = fs.lstatSync(dir);
+  } catch {
+    throw new Error(`Server not found: ${slug}.`);
+  }
+  if (stat.isSymbolicLink() || !stat.isDirectory()) throw new Error(`Server not found: ${slug}.`);
+  fs.rmSync(dir, { recursive: true, force: false });
+}
+
 export function updateServerAfterTest(slug: string, tests: TestSummary, ranAt: string): ServerMeta {
   const { dir, meta } = getServer(slug);
   meta.tests = tests;

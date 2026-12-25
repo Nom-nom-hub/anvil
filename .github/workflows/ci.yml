@@ -82,21 +82,28 @@ jobs:
           "SHA256 $hash" | Out-File -Encoding ascii "anvil-windows.zip.sha256.txt"
           Get-Item "anvil-windows.zip" | Select-Object Name, Length
           Get-ChildItem $out | Select-Object Name
-      - name: Publish GitHub release v0.2.0
+      - name: Publish GitHub release
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           $ErrorActionPreference = "Continue"
-          $tag = "v0.2.0"
+          $version = (Get-Content "package.json" | ConvertFrom-Json).version
+          $tag = "v$version"
           $hash = (Get-Content "anvil-windows.zip.sha256.txt") -replace "SHA256 ", ""
           $notes = @"
-          Anvil v0.2.0: first Windows desktop build (Tauri 2).
+          Anvil $tag for Windows (Tauri 2 desktop app).
 
           Download `anvil-windows.zip` and see `README.md` inside for steps. It contains:
           - the NSIS installer (recommended, installs for the current user and adds a Start menu entry)
           - the MSI package
           - a portable folder (`Anvil.exe` plus its `server` folder)
+
+          Changes in this build:
+          - A live activity feed while a build runs: model thinking and text, tool calls, file writes, commands and results, timings, and every attempt when a build fails.
+          - No 8000-character limit on the server brief.
+          - Generous model and build timeouts: a slow model call is only stopped when it sends nothing at all for a long time.
+          - Delete a server from the Servers screen, with a confirm step that removes only its folder under the Anvil data folder.
 
           The build is unsigned. Windows SmartScreen may warn the first time: choose More info, then Run anyway.
 
@@ -104,7 +111,7 @@ jobs:
           "@
           gh release view $tag *> $null
           if ($LASTEXITCODE -ne 0) {
-            gh release create $tag --target main --title "Anvil v0.2.0 - Windows desktop app" --notes $notes
+            gh release create $tag --target main --title "Anvil $tag - Windows desktop app" --notes $notes
           } else {
             gh release edit $tag --notes $notes
           }

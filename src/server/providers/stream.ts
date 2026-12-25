@@ -73,3 +73,61 @@ export function combineSignals(signal: AbortSignal | undefined, timeoutMs: numbe
   if (typeof AbortSignal.any === "function") return AbortSignal.any([signal, timeout]);
   return timeout;
 }
+
+/**
+ * How long one model call may stay silent before Anvil stops waiting. There is no
+ * total wall-clock limit on a response: a slow local model can take as long as it
+ * needs while it keeps sending data (or while it is loading the model).
+ * Override with ANVIL_MODEL_IDLE_MS.
+ */
+export const DEFAULT_MODEL_IDLE_MS = 30 * 60_000;
+
+export function modelIdleMs(): number {
+  const raw = Number(process.env.ANVIL_MODEL_IDLE_MS);
+  return Number.isFinite(raw) && raw > 0 ? raw : DEFAULT_MODEL_IDLE_MS;
+}
+
+/** Plain-language duration for error messages: "45 seconds" or "30 minutes". */
+export function formatWait(ms: number): string {
+  if (ms < 60_000) return `${Math.max(1, Math.round(ms / 1000))} seconds`;
+  const minutes = Math.round(ms / 60_000);
+  return `${minutes} minute${minutes === 1 ? "" : "s"}`;
+}
+
+/**
+ * Watches one model call. The call stops only when the model sends nothing at all for
+ * `idleMs` (`touch()` is called on every chunk), or when the caller aborts it.
+ */
+export class ModelCallGuard {
+  readonly idleMs: number;
+  timedOut = false;
+  private controller = new AbortController();
+  private timer: NodeJS.Timeout | undefined;
+
+  constructor(idleMs: number, parent?: AbortSignal) {
+    this.idleMs = idleMs;
+    this.touch();
+    if (parent) {
+      if (parent.aborted) this.controller.abort();
+      else parent.addEventListener("abort", () => this.controller.abort(), { once: true });
+    }
+  }
+
+  get signal(): AbortSignal {
+    return this.controller.signal;
+  }
+
+  /** Call on every chunk from the model to show that it is still working. */
+  touch(): void {
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = setTimeout(() => {
+      this.timedOut = true;
+      this.controller.abort();
+    }, this.idleMs);
+  }
+
+  clear(): void {
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = undefined;
+  }
+}

@@ -38,7 +38,7 @@ async function withClient<T>(projectDir: string, options: McpClientOptions, oper
   if (!fs.existsSync(entry)) {
     throw new Error("This server is not built yet: dist/server.js is missing.");
   }
-  const timeoutMs = options.timeoutMs ?? 20_000;
+  const timeoutMs = options.timeoutMs ?? 60_000;
   const transport = new StdioClientTransport({
     command: process.execPath,
     args: [entry, "--stdio"],

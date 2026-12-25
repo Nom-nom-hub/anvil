@@ -27,6 +27,8 @@ export interface ChatRequest {
   temperature?: number;
   /** When set, the provider streams text deltas to this callback. */
   onDelta?: (text: string) => void;
+  /** When set, the provider streams reasoning/thinking deltas (if the model sends any) to this callback. */
+  onReasoning?: (text: string) => void;
   signal?: AbortSignal;
 }
 
