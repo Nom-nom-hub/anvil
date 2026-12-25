@@ -124,6 +124,18 @@ describe("HTTP API", () => {
     expect(missing.body.error).toContain("Server not found");
   });
 
+  it("accepts a brief longer than 8000 characters whole and starts the build", async () => {
+    const longBrief = "Connect to the example API so an assistant can list records and read one record. ".repeat(240).trim();
+    expect(longBrief.length).toBeGreaterThan(18_000);
+    const started = await postJson<{ buildId: string }>("/api/build", { brief: longBrief });
+    expect(started.status).toBe(200);
+    expect(started.body.buildId).toMatch(/^[0-9a-f-]{36}$/);
+    const view = await getJson<{ brief: string; status: string }>(`/api/builds/${started.body.buildId}`);
+    expect(view.body.brief).toBe(longBrief);
+    expect(view.body.brief.length).toBe(longBrief.length);
+    await readSseUntilDone(`/api/builds/${started.body.buildId}/events`);
+  });
+
   it("streams real build events over SSE when the model gives an unusable spec", async () => {
     const chatCallsBefore = stub.requests.filter((item) => item.path === "/v1/chat/completions").length;
     const started = await postJson<{ buildId: string }>("/api/build", {
@@ -138,6 +150,9 @@ describe("HTTP API", () => {
     expect(stream).toContain('"type":"step"');
     expect(stream).toContain('"type":"done"');
     expect(stream).toContain("spec attempt 1 was not usable");
+    expect(stream).toContain('"type":"activity"');
+    expect(stream).toContain('"kind":"model"');
+    expect(stream).toContain("Design the server spec (attempt 1/3)");
     expect(stream).toContain('"status":"failed"');
 
     const view = await getJson<{ status: string; error: string; steps: Array<{ key: string; status: string }> }>(`/api/builds/${buildId}`);
@@ -145,6 +160,12 @@ describe("HTTP API", () => {
     expect(view.body.error).toContain("did not return a valid spec after 3 attempts");
     expect(view.body.steps.find((step) => step.key === "spec")?.status).toBe("failed");
     expect(view.body.steps.find((step) => step.key === "tests")?.status).toBe("skipped");
+    const feedView = await getJson<{ activity: Array<{ kind: string; status?: string; title: string }> }>(`/api/builds/${buildId}`);
+    expect(feedView.body.activity.filter((entry) => entry.kind === "model" && entry.title.startsWith("Design the server spec"))).toHaveLength(3);
+    expect(feedView.body.activity.filter((entry) => entry.kind === "attempt" && (entry.title === "Spec attempt 1 of 3" || entry.title === "Spec attempt 2 of 3" || entry.title === "Spec attempt 3 of 3"))).toHaveLength(3);
+    expect(feedView.body.activity.some((entry) => entry.kind === "error" && entry.title === "Build failed")).toBe(true);
+    const seqs = feedView.body.activity.map((entry) => (entry as { seq?: number }).seq ?? 0);
+    expect(new Set(seqs).size).toBe(seqs.length);
 
     // The model was called exactly 3 times for the spec, against the stub provider.
     const chatCallsAfter = stub.requests.filter((item) => item.path === "/v1/chat/completions").length;

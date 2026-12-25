@@ -152,6 +152,8 @@ ${request}
 export interface ScriptedBuilderOptions {
   /** The first write of src/tools/list_customers.ts contains a TypeScript error, to exercise the fix loop. */
   brokenFirstWrite?: boolean;
+  /** Every write and every fix attempt contains a TypeScript error, so the build fails after 3 attempts. */
+  alwaysBroken?: boolean;
 }
 
 /** Fake provider that plays the Anvil spec + implementation + fix prompts deterministically. */
@@ -179,7 +181,7 @@ export function createScriptedBuilder(options: ScriptedBuilderOptions = {}): Fak
       const match = lastUser.match(/FILE: src\/tools\/([a-z0-9_]+)\.ts/);
       const tool = STRIPE_SPEC.tools.find((item) => item.name === match?.[1]) ?? STRIPE_SPEC.tools[0]!;
       const rel = `src/tools/${tool.name}.ts`;
-      const broken = options.brokenFirstWrite === true && tool.name === "list_customers" && !fixHandlerError && toolWrites === 0;
+      const broken = options.alwaysBroken === true || (options.brokenFirstWrite === true && tool.name === "list_customers" && !fixHandlerError && toolWrites === 0);
       if (broken) fixHandlerError = true;
       toolWrites += 1;
       return assistantToolCalls([{ id: `call_write_${toolWrites}`, name: "write_file", args: { path: rel, content: toolSource(STRIPE_SPEC, tool, { broken }) } }]);

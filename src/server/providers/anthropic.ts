@@ -1,7 +1,9 @@
-import { combineSignals, providerHttpError, sseData } from "./stream.js";
+import { ModelCallGuard, formatWait, modelIdleMs, providerHttpError, sseData } from "./stream.js";
 import { ProviderError, type ChatMessage, type ChatRequest, type ChatResponse, type Provider, type TestResult, type ToolCall } from "./types.js";
 
 const ANTHROPIC_VERSION = "2023-06-01";
+const LIST_MODELS_TIMEOUT_MS = 30_000;
+const TEST_CONNECTION_TIMEOUT_MS = 180_000;
 
 interface AnthropicBlock {
   type: string;
@@ -18,7 +20,7 @@ interface AnthropicEvent {
   index?: number;
   message?: { stop_reason?: string | null };
   content_block?: AnthropicBlock;
-  delta?: { type?: string; text?: string; partial_json?: string; stop_reason?: string | null };
+  delta?: { type?: string; text?: string; thinking?: string; partial_json?: string; stop_reason?: string | null };
   error?: { message?: string };
 }
 
@@ -85,9 +87,9 @@ export class AnthropicProvider implements Provider {
   async listModels(): Promise<string[]> {
     let response: Response;
     try {
-      response = await fetch(`${this.root()}/v1/models?limit=100`, { headers: { ...this.headers(), accept: "application/json" }, signal: AbortSignal.timeout(8000) });
+      response = await fetch(`${this.root()}/v1/models?limit=100`, { headers: { ...this.headers(), accept: "application/json" }, signal: AbortSignal.timeout(LIST_MODELS_TIMEOUT_MS) });
     } catch (error) {
-      throw this.unreachable(error, 8000);
+      throw this.unreachable(error, LIST_MODELS_TIMEOUT_MS);
     }
     if (!response.ok) throw await providerHttpError("Model list", response, this.apiKey);
     const json = (await response.json()) as { data?: Array<{ id?: string }> };
@@ -103,7 +105,7 @@ export class AnthropicProvider implements Provider {
         messages: [{ role: "user", content: "Reply with the single word: OK" }],
         maxTokens: 16,
         temperature: 0,
-        signal: AbortSignal.timeout(45_000),
+        signal: AbortSignal.timeout(TEST_CONNECTION_TIMEOUT_MS),
       });
       const reply = result.content.trim().replace(/\s+/g, " ").slice(0, 40);
       return { ok: true, latencyMs: Date.now() - started, detail: reply ? `Model replied "${reply}"` : "Model replied." };
@@ -120,6 +122,18 @@ export class AnthropicProvider implements Provider {
     return new ProviderError(`Could not reach Anthropic at ${this.baseUrl}. Check your network connection.`);
   }
 
+  /** Plain message for a failed chat call: timeout, cancel, connect failure or broken stream. */
+  private chatError(error: unknown, guard: ModelCallGuard, parent: AbortSignal | undefined, phase: "connect" | "reply"): ProviderError {
+    if (error instanceof ProviderError) return error;
+    if (guard.timedOut) {
+      return new ProviderError(`Anthropic sent nothing for ${formatWait(guard.idleMs)}, so Anvil stopped waiting. Check that the model is reachable, then try again.`);
+    }
+    if (parent?.aborted) return new ProviderError("The Anthropic model call was cancelled.");
+    const message = error instanceof Error ? error.message : String(error);
+    if (phase === "connect") return this.unreachable(error, guard.idleMs);
+    return new ProviderError(`The Anthropic reply stopped before it finished: ${message.slice(0, 200)}`);
+  }
+
   async chat(request: ChatRequest): Promise<ChatResponse> {
     const { system, messages } = toAnthropicMessages(request.messages);
     const body: Record<string, unknown> = {
@@ -134,46 +148,59 @@ export class AnthropicProvider implements Provider {
     }
     if (request.temperature !== undefined) body.temperature = request.temperature;
 
-    const timeoutMs = 300_000;
+    const guard = new ModelCallGuard(modelIdleMs(), request.signal);
     let response: Response;
     try {
       response = await fetch(`${this.root()}/v1/messages`, {
         method: "POST",
         headers: { ...this.headers(), accept: "text/event-stream" },
         body: JSON.stringify(body),
-        signal: combineSignals(request.signal, timeoutMs),
+        signal: guard.signal,
       });
     } catch (error) {
-      throw this.unreachable(error, timeoutMs);
+      guard.clear();
+      throw this.chatError(error, guard, request.signal, "connect");
     }
-    if (!response.ok) throw await providerHttpError("Anthropic chat", response, this.apiKey);
+    if (!response.ok) {
+      guard.clear();
+      throw await providerHttpError("Anthropic chat", response, this.apiKey);
+    }
 
     let content = "";
     let finishReason = "stop";
     const toolBlocks = new Map<number, { id: string; name: string; json: string }>();
 
-    for await (const data of sseData(response)) {
-      let event: AnthropicEvent;
-      try {
-        event = JSON.parse(data) as AnthropicEvent;
-      } catch {
-        continue;
-      }
-      if (event.type === "content_block_start" && event.content_block?.type === "tool_use") {
-        toolBlocks.set(event.index ?? 0, { id: event.content_block.id ?? `toolu_${event.index ?? 0}`, name: event.content_block.name ?? "", json: "" });
-      } else if (event.type === "content_block_delta") {
-        if (event.delta?.type === "text_delta" && event.delta.text) {
-          content += event.delta.text;
-          request.onDelta?.(event.delta.text);
-        } else if (event.delta?.type === "input_json_delta" && event.delta.partial_json) {
-          const block = toolBlocks.get(event.index ?? 0);
-          if (block) block.json += event.delta.partial_json;
+    try {
+      for await (const data of sseData(response)) {
+        guard.touch();
+        let event: AnthropicEvent;
+        try {
+          event = JSON.parse(data) as AnthropicEvent;
+        } catch {
+          continue;
         }
-      } else if (event.type === "message_delta") {
-        if (event.delta?.stop_reason) finishReason = event.delta.stop_reason;
-      } else if (event.type === "error") {
-        throw new ProviderError(`Anthropic stream error: ${(event.error?.message ?? "unknown error").slice(0, 200)}`);
+        if (event.type === "content_block_start" && event.content_block?.type === "tool_use") {
+          toolBlocks.set(event.index ?? 0, { id: event.content_block.id ?? `toolu_${event.index ?? 0}`, name: event.content_block.name ?? "", json: "" });
+        } else if (event.type === "content_block_delta") {
+          if (event.delta?.type === "text_delta" && event.delta.text) {
+            content += event.delta.text;
+            request.onDelta?.(event.delta.text);
+          } else if (event.delta?.type === "thinking_delta" && event.delta.thinking) {
+            request.onReasoning?.(event.delta.thinking);
+          } else if (event.delta?.type === "input_json_delta" && event.delta.partial_json) {
+            const block = toolBlocks.get(event.index ?? 0);
+            if (block) block.json += event.delta.partial_json;
+          }
+        } else if (event.type === "message_delta") {
+          if (event.delta?.stop_reason) finishReason = event.delta.stop_reason;
+        } else if (event.type === "error") {
+          throw new ProviderError(`Anthropic stream error: ${(event.error?.message ?? "unknown error").slice(0, 200)}`);
+        }
       }
+    } catch (error) {
+      throw this.chatError(error, guard, request.signal, "reply");
+    } finally {
+      guard.clear();
     }
 
     const toolCalls: ToolCall[] = [...toolBlocks.entries()]

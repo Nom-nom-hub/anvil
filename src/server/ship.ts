@@ -147,21 +147,21 @@ export async function npmPack(slug: string, dir: string): Promise<{ fileName: st
   if (!fs.existsSync(builtEntry(dir))) throw new Error("Build the server first: dist/server.js is missing.");
   const exportDir = ensureDir(path.join(dir, "export"));
   for (const existing of fs.readdirSync(exportDir).filter((name) => name.endsWith(".tgz"))) fs.rmSync(path.join(exportDir, existing), { force: true });
-  const result = await runCommand("npm", ["pack", "--pack-destination", exportDir], { cwd: dir, timeoutMs: 120_000 });
+  const result = await runCommand("npm", ["pack", "--pack-destination", exportDir], { cwd: dir, timeoutMs: 300_000 });
   const tgz = fs.readdirSync(exportDir).filter((name) => name.endsWith(".tgz")).sort()[0];
   if (result.code !== 0 || !tgz) throw new Error(`npm pack failed (exit ${result.code}): ${result.output.slice(-800)}`);
   return { fileName: tgz, output: result.output };
 }
 
 export async function dockerAvailable(cwd: string): Promise<boolean> {
-  const result = await runCommand("docker", ["--version"], { cwd, timeoutMs: 8000 });
+  const result = await runCommand("docker", ["--version"], { cwd, timeoutMs: 20_000 });
   return result.code === 0 && !result.timedOut;
 }
 
 export async function dockerBuildImage(slug: string, dir: string): Promise<{ image: string; output: string }> {
   if (!(await dockerAvailable(dir))) throw new Error("Docker is not installed or not on PATH on this machine.");
   const image = `anvil-${slug}:1.0.0`;
-  const result = await runCommand("docker", ["build", "-t", image, "."], { cwd: dir, timeoutMs: 300_000 });
+  const result = await runCommand("docker", ["build", "-t", image, "."], { cwd: dir, timeoutMs: 900_000 });
   if (result.code !== 0) throw new Error(`docker build failed (exit ${result.code}): ${result.output.slice(-1200)}`);
   return { image, output: result.output.slice(-1200) };
 }
