@@ -10,8 +10,9 @@ use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use shell_core::{
-    app_url, backend_log_path, error_script, find_server_dir, health_url, missing_server_files,
-    server_dir_candidates, status_script, ENTRY_FILE, NODE_EXE, WEB_INDEX,
+    app_url, backend_log_path, classify_health, error_script, find_server_dir, health_url,
+    missing_server_files, server_dir_candidates, status_script, HealthState, ENTRY_FILE, NODE_EXE,
+    TEMPLATE_MISSING_MESSAGE, WEB_INDEX,
 };
 use tauri::{AppHandle, Manager, RunEvent};
 
@@ -83,11 +84,12 @@ fn http_request(port: u16, method: &str, path: &str) -> Option<String> {
     Some(response)
 }
 
-/// True when the backend answers `GET /api/health` with `{"ok":true}`.
-fn health_ok(port: u16) -> bool {
+/// Reads `GET /api/health`. Returns the parsed state and the raw response text.
+/// Ready means the server answers and its project template files resolve.
+fn health_state(port: u16) -> (HealthState, Option<String>) {
     match http_request(port, "GET", "/api/health") {
-        Some(response) => response.contains("\"ok\":true"),
-        None => false,
+        Some(response) => (classify_health(&response), Some(response)),
+        None => (HealthState::NotReady, None),
     }
 }
 
@@ -229,15 +231,18 @@ fn show_app(app: &AppHandle, state: &ShellState, port: u16) {
 /// Result of waiting for the backend to become healthy.
 enum WaitResult {
     Healthy,
+    /// The server answers, but its project template files are missing.
+    TemplatesMissing,
     /// The backend process exited during the wait.
     Exited(String),
     /// The backend did not answer before the deadline.
     Timeout,
 }
 
-/// Polls `/api/health` until it answers ok, the backend exits, or 180 s pass.
-/// Every outcome is written to the log (on change, and at least every 2 s) and
-/// the startup screen shows how long the wait has been running.
+/// Polls `/api/health` until the server is ready (health ok and templates found),
+/// the server reports missing templates, the backend exits, or 180 s pass. Every
+/// outcome is written to the log (on change, and at least every 2 s) and the
+/// startup screen shows how long the wait has been running.
 fn wait_for_health(app: &AppHandle, state: &ShellState, port: u16, deadline: Instant) -> WaitResult {
     let started = Instant::now();
     let mut last_log: Option<Instant> = None;
@@ -261,19 +266,33 @@ fn wait_for_health(app: &AppHandle, state: &ShellState, port: u16, deadline: Ins
         }
 
         checks += 1;
-        let ok = health_ok(port);
+        let (health, raw) = health_state(port);
         let now = Instant::now();
-        if ok {
-            log_line(
-                &state.log_path,
-                &format!(
-                    "health check ok: GET {} answered {{\"ok\":true}} after {:.1}s ({checks} checks)",
-                    health_url(port),
-                    started.elapsed().as_secs_f64()
-                ),
-            );
-            return WaitResult::Healthy;
+        match health {
+            HealthState::Ready => {
+                log_line(
+                    &state.log_path,
+                    &format!(
+                        "health check ok: GET {} answered {{\"ok\":true}} and its template files resolve after {:.1}s ({checks} checks)",
+                        health_url(port),
+                        started.elapsed().as_secs_f64()
+                    ),
+                );
+                return WaitResult::Healthy;
+            }
+            HealthState::TemplatesMissing => {
+                log_line(
+                    &state.log_path,
+                    &format!(
+                        "health check: the server answers on port {port} but its template files are missing: {}",
+                        raw.unwrap_or_default().replace(['\r', '\n'], " ")
+                    ),
+                );
+                return WaitResult::TemplatesMissing;
+            }
+            HealthState::NotReady => {}
         }
+        let ok = false;
         let should_log = match last_log {
             None => true,
             Some(at) => at.elapsed() >= Duration::from_secs(2) || ok != last_ok,
@@ -389,6 +408,14 @@ fn run_start_attempts(app: &AppHandle, state: &ShellState) -> Result<u16, String
 
         match wait_for_health(app, state, port, Instant::now() + STARTUP_TIMEOUT) {
             WaitResult::Healthy => return Ok(port),
+            WaitResult::TemplatesMissing => {
+                log_line(
+                    log_path,
+                    &format!("startup failed: the server is running but its template files are missing: {TEMPLATE_MISSING_MESSAGE}"),
+                );
+                stop_backend(state);
+                return Err(TEMPLATE_MISSING_MESSAGE.to_string());
+            }
             WaitResult::Exited(how) => {
                 log_line(
                     log_path,
@@ -475,6 +502,15 @@ fn retry_start(app: AppHandle) {
     start_flow(app);
 }
 
+/// Sets the real OS window title (the web UI calls this when the open screen changes).
+#[tauri::command]
+fn set_window_title(app: AppHandle, title: String) {
+    let title: String = title.chars().take(120).collect();
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.set_title(&title);
+    }
+}
+
 /// Quit button on the error screen: stops the backend and closes the app.
 #[tauri::command]
 fn quit_app(app: AppHandle) {
@@ -487,7 +523,7 @@ fn quit_app(app: AppHandle) {
 
 pub fn run() {
     let app = tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![retry_start, quit_app])
+        .invoke_handler(tauri::generate_handler![retry_start, quit_app, set_window_title])
         .setup(|app| {
             let handle = app.handle().clone();
             let log_path = default_log_path();
