@@ -12,6 +12,15 @@ import { writeDocs } from "./docs.js";
 import { scaffoldProject, writeProjectFile, writeRegistry } from "./scaffold.js";
 import { plainBuildError } from "./templates.js";
 import { scanProject, type SecurityReport } from "./security.js";
+import {
+  failureSignature,
+  findMissingSourceImports,
+  formatMissingImports,
+  parseMissingFile,
+  plainBuildFailureMessage,
+  repairToolFiles,
+  type ToolRepair,
+} from "./source-check.js";
 import { slugify, type ServerSpec } from "./spec.js";
 import { buildProject, installProject, runProjectTests, summarizeFailures, type RunResult, type TestSummary } from "./verify.js";
 
@@ -298,6 +307,21 @@ export class BuildManager {
     this.emit(view, { type: "metrics", metrics: { ...view.metrics } });
   }
 
+  private recordToolRepairs(view: BuildView, repairs: ToolRepair[], log: LogFn, activity: ActivityFn): void {
+    for (const repair of repairs) {
+      if (repair.action === "rename") {
+        log("warn", `  repaired tool file: renamed ${repair.from} to ${repair.to}`);
+        activity({ kind: "write", status: "ok", title: "Rename tool file", text: `${repair.to} (renamed from ${repair.from})` });
+      } else if (repair.action === "write") {
+        log("warn", `  repaired tool file: wrote ${repair.to} from the tool spec`);
+        activity({ kind: "write", status: "ok", title: "Repair tool file", text: `${repair.to} (written from the tool spec)` });
+      } else {
+        log("warn", `  removed drifted tool file ${repair.from}`);
+        activity({ kind: "write", status: "ok", title: "Remove drifted tool file", text: repair.from });
+      }
+    }
+  }
+
   private failRunningStep(view: BuildView): void {
     for (const step of view.steps) {
       if (step.status === "running") this.setStep(view, step.key, "failed");
@@ -402,8 +426,10 @@ export class BuildManager {
     log("dim", "  wrote src/registry.ts");
     activity({ kind: "write", status: "ok", title: "Write file", text: `${registryWrite.path} (generated from the spec)`, startedAt: registryWrite.at, durationMs: registryWrite.durationMs });
     if (writes.missing.length > 0) {
-      log("warn", `  the model did not write: ${writes.missing.join(", ")}. Verification will report the real errors.`);
+      log("warn", `  the model did not write: ${writes.missing.join(", ")}. The build will repair the missing tool files itself.`);
     }
+    const initialRepairs = repairToolFiles(projectDir, spec);
+    this.recordToolRepairs(view, initialRepairs, log, activity);
     this.setStep(view, "implementation", "done");
     activity({ kind: "phase", status: "ok", title: "Implementation with typed schemas", text: `The model wrote ${writes.written.length} of ${spec.tools.length} tool files${writes.missing.length > 0 ? `; missing: ${writes.missing.join(", ")}` : ""}.`, startedAt: implementationStarted, durationMs: Date.now() - implementationStarted });
 
@@ -412,53 +438,122 @@ export class BuildManager {
     const testHolder: { summary: TestSummary | null } = { summary: null };
     let feedback = "";
     let verified = false;
+    const seenSignatures = new Set<string>();
+    let repeatedFailure = false;
 
     for (let attempt = 1; attempt <= MAX_ATTEMPTS && !verified; attempt += 1) {
       const attemptStarted = Date.now();
       const attemptCallId = `verify-${attempt}-${attemptStarted}`;
       this.setMetrics(view, { attempts: attempt });
-      activity({ kind: "attempt", status: "run", callId: attemptCallId, title: `Verification attempt ${attempt} of ${MAX_ATTEMPTS}`, text: "Installing dependencies, building with tsc and running the generated tests.", startedAt: attemptStarted });
-      log("accent", `> attempt ${attempt}/${MAX_ATTEMPTS}: npm install`);
-      const install = await this.runCommandStep(view, "Install dependencies", "npm install", log, () => installProject(projectDir, (line) => log("dim", `  ${line}`)));
-      if (install.timedOut || install.code !== 0) {
-        feedback = `npm install failed (exit ${install.code}${install.timedOut ? ", timed out" : ""}):\n${install.output.slice(-4000)}`;
-        log("error", `  npm install failed (exit ${install.code})`);
+      feedback = "";
+      activity({ kind: "attempt", status: "run", callId: attemptCallId, title: `Verification attempt ${attempt} of ${MAX_ATTEMPTS}`, text: "Checking tool files and imports, installing dependencies, building with tsc, starting the server and running the generated tests.", startedAt: attemptStarted });
+
+      // Direct repair and the hard source gate: every tool file and every relative import must exist before commands run.
+      const repairs = repairToolFiles(projectDir, spec);
+      this.recordToolRepairs(view, repairs, log, activity);
+      const missingImports = findMissingSourceImports(projectDir);
+      if (missingImports.length > 0) {
+        feedback = `Source check failed before build:\n${formatMissingImports(missingImports)}`;
+        log("error", `  source check failed: ${missingImports.length} relative import(s) point at files that do not exist`);
+        for (const item of missingImports.slice(0, 8)) {
+          log("error", `  ${item.importer}(${item.line},${item.column}): missing module '${item.specifier}' (expected ${item.expectedFile})`);
+        }
       } else {
-        log("ok", "  dependencies installed");
-        log("accent", "> npm run build (tsc --strict)");
-        const build = await this.runCommandStep(view, "TypeScript build", "npm run build", log, () => buildProject(projectDir, (line) => log("dim", `  ${line}`)));
-        if (build.timedOut || build.code !== 0) {
-          feedback = `npm run build failed (TypeScript, exit ${build.code}${build.timedOut ? ", timed out" : ""}):\n${build.output.slice(-5000)}`;
-          log("error", `  TypeScript build failed (exit ${build.code})`);
-          for (const line of build.output.split(/\r?\n/).filter((item) => /error TS\d+/.test(item)).slice(0, 8)) log("error", `  ${line.trim()}`);
+        log("accent", `> attempt ${attempt}/${MAX_ATTEMPTS}: npm install`);
+        const install = await this.runCommandStep(view, "Install dependencies", "npm install", log, () => installProject(projectDir, (line) => log("dim", `  ${line}`)));
+        if (install.timedOut || install.code !== 0) {
+          feedback = `npm install failed (exit ${install.code}${install.timedOut ? ", timed out" : ""}):\n${install.output.slice(-4000)}`;
+          log("error", `  npm install failed (exit ${install.code})`);
         } else {
-          log("ok", "  TypeScript build passed");
-          log("accent", "> npm test (vitest: contract, snapshot, errors, security)");
-          const testRun = await this.runCommandStep(view, "Generated project tests", "npm test", log, async () => {
-            const outcome = await runProjectTests(projectDir, (line) => log("dim", `  ${line}`));
-            testHolder.summary = outcome.tests;
-            return outcome.result;
-          });
-          const summary = testHolder.summary;
-          if (summary) {
-            this.setMetrics(view, { testsPassed: summary.passed, testsTotal: summary.total });
-            log(summary.ok ? "ok" : "warn", `  ${summary.suites.map((suite) => `${suite.key} ${suite.passed}/${suite.total}`).join("  ")}`);
-            if (summary.ok && testRun.code === 0) {
-              verified = true;
-            } else {
-              feedback = summarizeFailures(summary, testRun.output);
-              log("warn", `  ${summary.failed} test(s) failed, ${summary.passed} passed`);
-            }
+          log("ok", "  dependencies installed");
+          log("accent", "> npm run build (tsc --strict)");
+          const build = await this.runCommandStep(view, "TypeScript build", "npm run build", log, () => buildProject(projectDir, (line) => log("dim", `  ${line}`)));
+          if (build.timedOut || build.code !== 0) {
+            feedback = `npm run build failed (TypeScript, exit ${build.code}${build.timedOut ? ", timed out" : ""}):\n${build.output.slice(-5000)}`;
+            log("error", `  TypeScript build failed (exit ${build.code})`);
+            for (const line of build.output.split(/\r?\n/).filter((item) => /error TS\d+/.test(item)).slice(0, 8)) log("error", `  ${line.trim()}`);
           } else {
-            feedback = `npm test failed before writing a report (exit ${testRun.code}${testRun.timedOut ? ", timed out" : ""}):\n${testRun.output.slice(-5000)}`;
-            log("error", `  the test runner failed (exit ${testRun.code})`);
+            log("ok", "  TypeScript build passed");
+            log("accent", "> checking that the built server starts and answers tools/list");
+            const mcpStarted = Date.now();
+            const serverCallId = `server-check-${attempt}-${mcpStarted}`;
+            activity({ kind: "tool", status: "run", callId: serverCallId, title: "Server startup check", text: "Starting the built server over stdio and asking for tools/list.", startedAt: mcpStarted });
+            let listedTools: McpToolInfo[] = [];
+            let serverCheckError: string | null = null;
+            try {
+              listedTools = await listMcpTools(projectDir);
+            } catch (error) {
+              serverCheckError = errorMessage(error);
+            }
+            if (!serverCheckError) {
+              const expectedNames = spec.tools.map((tool) => tool.name);
+              const actualNames = listedTools.map((tool) => tool.name);
+              const missingNames = expectedNames.filter((name) => !actualNames.includes(name));
+              const extraNames = actualNames.filter((name) => !expectedNames.includes(name));
+              const duplicates = actualNames.filter((name, index) => actualNames.indexOf(name) !== index);
+              if (missingNames.length > 0 || extraNames.length > 0 || duplicates.length > 0) {
+                const parts: string[] = [];
+                if (missingNames.length > 0) parts.push(`missing tools: ${missingNames.join(", ")}`);
+                if (extraNames.length > 0) parts.push(`unexpected tools: ${extraNames.join(", ")}`);
+                if (duplicates.length > 0) parts.push(`duplicate tools: ${[...new Set(duplicates)].join(", ")}`);
+                serverCheckError = `The server started but tools/list did not match the spec (${parts.join("; ")}).`;
+              }
+            }
+            if (serverCheckError) {
+              feedback = `Server startup check failed:\n${serverCheckError}`;
+              log("error", `  server startup check failed: ${serverCheckError.replace(/\s+/g, " ").slice(0, 600)}`);
+              activity({ kind: "tool", status: "fail", callId: serverCallId, title: "Server startup check", text: serverCheckError, durationMs: Date.now() - mcpStarted });
+            } else {
+              log("ok", `  server started and tools/list answered with ${listedTools.length} tools over MCP stdio`);
+              activity({ kind: "tool", status: "ok", callId: serverCallId, title: "Server startup check", text: `The built server started and listed ${listedTools.length} tools over MCP stdio.`, durationMs: Date.now() - mcpStarted });
+              log("accent", "> npm test (vitest: contract, snapshot, errors, security)");
+              const testRun = await this.runCommandStep(view, "Generated project tests", "npm test", log, async () => {
+                const outcome = await runProjectTests(projectDir, (line) => log("dim", `  ${line}`));
+                testHolder.summary = outcome.tests;
+                return outcome.result;
+              });
+              const summary = testHolder.summary;
+              if (summary) {
+                this.setMetrics(view, { testsPassed: summary.passed, testsTotal: summary.total });
+                log(summary.ok ? "ok" : "warn", `  ${summary.suites.map((suite) => `${suite.key} ${suite.passed}/${suite.total}`).join("  ")}`);
+                if (summary.ok && testRun.code === 0) {
+                  // Hard gate before the build is called done: repairs and checks run once more.
+                  const lateRepairs = repairToolFiles(projectDir, spec);
+                  this.recordToolRepairs(view, lateRepairs, log, activity);
+                  const lateMissing = findMissingSourceImports(projectDir);
+                  if (lateMissing.length > 0) {
+                    feedback = `Source check failed before the build was called done:\n${formatMissingImports(lateMissing)}`;
+                    log("error", `  source check failed before done: ${lateMissing.length} relative import(s) point at files that do not exist`);
+                  } else {
+                    verified = true;
+                  }
+                } else {
+                  feedback = summarizeFailures(summary, testRun.output);
+                  log("warn", `  ${summary.failed} test(s) failed, ${summary.passed} passed`);
+                }
+              } else {
+                feedback = `npm test failed before writing a report (exit ${testRun.code}${testRun.timedOut ? ", timed out" : ""}):\n${testRun.output.slice(-5000)}`;
+                log("error", `  the test runner failed (exit ${testRun.code})`);
+              }
+            }
           }
         }
       }
 
       if (verified) {
-        activity({ kind: "attempt", status: "ok", callId: attemptCallId, title: `Verification attempt ${attempt} of ${MAX_ATTEMPTS} passed`, text: "The generated project installed, compiled and passed all its tests.", durationMs: Date.now() - attemptStarted });
-      } else if (attempt < MAX_ATTEMPTS) {
+        activity({ kind: "attempt", status: "ok", callId: attemptCallId, title: `Verification attempt ${attempt} of ${MAX_ATTEMPTS} passed`, text: "The generated project installed, compiled, started its MCP server, listed its tools and passed all its tests.", durationMs: Date.now() - attemptStarted });
+        continue;
+      }
+
+      const signature = failureSignature(feedback);
+      if (seenSignatures.has(signature)) {
+        repeatedFailure = true;
+        activity({ kind: "attempt", status: "fail", callId: attemptCallId, title: `Verification attempt ${attempt} of ${MAX_ATTEMPTS} failed`, text: "The same error happened again, so Anvil stopped instead of repeating it.", detail: feedback.slice(0, 900), durationMs: Date.now() - attemptStarted });
+        log("error", `  the same error happened again on attempt ${attempt}; stopping now`);
+        break;
+      }
+      seenSignatures.add(signature);
+      if (attempt < MAX_ATTEMPTS) {
         activity({ kind: "attempt", status: "fail", callId: attemptCallId, title: `Verification attempt ${attempt} of ${MAX_ATTEMPTS} failed`, text: `Sending the real error back to ${model} for fix ${attempt} of ${MAX_ATTEMPTS - 1}.`, detail: feedback.slice(0, 900), durationMs: Date.now() - attemptStarted });
         log("accent", `> sending the real error back to ${model} (fix ${attempt}/${MAX_ATTEMPTS - 1})`);
         const fixStarted = Date.now();
@@ -471,15 +566,29 @@ export class BuildManager {
     }
 
     if (!verified) {
-      log("error", `verification failed after ${MAX_ATTEMPTS} attempts`);
-      activity({ kind: "error", status: "fail", title: `Build failed after ${MAX_ATTEMPTS} attempts`, text: `The generated project still failed verification after ${MAX_ATTEMPTS} attempts.`, detail: feedback.slice(0, 1200) });
-      view.error = feedback.slice(0, 2000);
+      const attemptsMade = view.metrics.attempts;
+      const plainMessage = plainBuildFailureMessage(projectDir, feedback, { repeated: repeatedFailure, attempts: attemptsMade });
+      const missingFile = parseMissingFile(feedback, projectDir);
+      log("error", repeatedFailure ? `verification stopped after ${attemptsMade} attempts: the same error happened again` : `verification failed after ${attemptsMade} attempts`);
+      log("error", `  ${plainMessage}`);
+      activity({
+        kind: "error",
+        status: "fail",
+        title: repeatedFailure
+          ? missingFile
+            ? `Build stopped: the same error happened again; ${missingFile} is missing`
+            : "Build stopped: the same error happened again"
+          : `Build failed after ${attemptsMade} attempts`,
+        text: plainMessage,
+        detail: feedback.slice(0, 1200),
+      });
+      view.error = plainMessage.slice(0, 2000);
       this.setStep(view, "tests", "failed");
       for (const step of view.steps) if (step.status === "pending") this.setStep(view, step.key, "skipped");
       this.writeFinalMeta(view, projectDir, spec, providerId, providerLabel, model, "failed", testHolder.summary);
       view.status = "failed";
       view.endedAt = Date.now();
-      log("error", `done. ${slug} failed verification. Open its folder to inspect the real errors.`);
+      log("error", `done. ${slug} failed verification. The project folder is ${projectDir}.`);
       this.emit(view, { type: "done", status: "failed", slug, error: view.error });
       return;
     }

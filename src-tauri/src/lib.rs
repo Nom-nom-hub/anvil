@@ -1,3 +1,6 @@
+mod embedded_templates {
+    include!(concat!(env!("OUT_DIR"), "/embedded_templates.rs"));
+}
 mod shell_core;
 
 use std::fs::OpenOptions;
@@ -11,8 +14,9 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use shell_core::{
     app_url, backend_log_path, classify_health, error_script, find_server_dir, health_url,
-    missing_server_files, server_dir_candidates, status_script, HealthState, ENTRY_FILE, NODE_EXE,
-    TEMPLATE_MISSING_MESSAGE, WEB_INDEX,
+    missing_or_different_templates, missing_server_files, missing_templates_from_health,
+    restore_templates, server_dir_candidates, status_script, template_missing_message, HealthState,
+    ENTRY_FILE, NODE_EXE, TEMPLATE_MISSING_MESSAGE, WEB_INDEX,
 };
 use tauri::{AppHandle, Manager, RunEvent};
 
@@ -232,7 +236,7 @@ fn show_app(app: &AppHandle, state: &ShellState, port: u16) {
 enum WaitResult {
     Healthy,
     /// The server answers, but its project template files are missing.
-    TemplatesMissing,
+    TemplatesMissing(Vec<String>),
     /// The backend process exited during the wait.
     Exited(String),
     /// The backend did not answer before the deadline.
@@ -281,14 +285,19 @@ fn wait_for_health(app: &AppHandle, state: &ShellState, port: u16, deadline: Ins
                 return WaitResult::Healthy;
             }
             HealthState::TemplatesMissing => {
+                let missing_templates = raw
+                    .as_deref()
+                    .map(missing_templates_from_health)
+                    .unwrap_or_default();
                 log_line(
                     &state.log_path,
                     &format!(
-                        "health check: the server answers on port {port} but its template files are missing: {}",
-                        raw.unwrap_or_default().replace(['\r', '\n'], " ")
+                        "health check: the server answers on port {port} but its template files are missing: {} (reported: {})",
+                        raw.as_deref().unwrap_or_default().replace(['\r', '\n'], " "),
+                        missing_templates.join(", ")
                     ),
                 );
-                return WaitResult::TemplatesMissing;
+                return WaitResult::TemplatesMissing(missing_templates);
             }
             HealthState::NotReady => {}
         }
@@ -380,6 +389,42 @@ fn run_start_attempts(app: &AppHandle, state: &ShellState) -> Result<u16, String
         return Err(message);
     }
 
+    // Startup self-check: restore missing or incomplete project templates from the
+    // copy embedded in Anvil.exe before the backend starts. No raw path reaches the
+    // screen: a failure names the missing template files and offers Repair.
+    let template_list = embedded_templates::EMBEDDED_TEMPLATES;
+    let before_repair = missing_or_different_templates(&dir, template_list);
+    let still_missing = restore_templates(&dir, template_list);
+    if !still_missing.is_empty() {
+        let message = template_missing_message(&still_missing);
+        log_line(
+            log_path,
+            &format!(
+                "template self-check failed: could not restore {} of {} embedded template files: {}",
+                still_missing.len(),
+                template_list.len(),
+                still_missing.join(", ")
+            ),
+        );
+        return Err(message);
+    }
+    if before_repair.is_empty() {
+        log_line(
+            log_path,
+            &format!("template self-check ok: all {} embedded template files are present", template_list.len()),
+        );
+    } else {
+        log_line(
+            log_path,
+            &format!(
+                "template self-check restored {} of {} template files from Anvil.exe: {}",
+                before_repair.len(),
+                template_list.len(),
+                before_repair.join(", ")
+            ),
+        );
+    }
+
     for attempt in 1..=MAX_START_ATTEMPTS {
         let port = unused_port();
         log_line(
@@ -408,13 +453,18 @@ fn run_start_attempts(app: &AppHandle, state: &ShellState) -> Result<u16, String
 
         match wait_for_health(app, state, port, Instant::now() + STARTUP_TIMEOUT) {
             WaitResult::Healthy => return Ok(port),
-            WaitResult::TemplatesMissing => {
+            WaitResult::TemplatesMissing(missing_templates) => {
+                let message = if missing_templates.is_empty() {
+                    TEMPLATE_MISSING_MESSAGE.to_string()
+                } else {
+                    template_missing_message(&missing_templates)
+                };
                 log_line(
                     log_path,
-                    &format!("startup failed: the server is running but its template files are missing: {TEMPLATE_MISSING_MESSAGE}"),
+                    &format!("startup failed: the server is running but its template files are missing: {message}"),
                 );
                 stop_backend(state);
-                return Err(TEMPLATE_MISSING_MESSAGE.to_string());
+                return Err(message);
             }
             WaitResult::Exited(how) => {
                 log_line(
@@ -502,6 +552,30 @@ fn retry_start(app: AppHandle) {
     start_flow(app);
 }
 
+/// Repair button on the error screen: restores missing template files from the
+/// copy inside Anvil.exe and starts the backend again.
+#[tauri::command]
+fn repair_start(app: AppHandle) {
+    let state = app.state::<ShellState>();
+    log_line(
+        &state.log_path,
+        &format!(
+            "Repair pressed on the startup screen; embedded templates: {}",
+            embedded_templates::EMBEDDED_TEMPLATES.len()
+        ),
+    );
+    stop_backend(&state);
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.eval("window.__anvilReset && window.__anvilReset()");
+    }
+    update_status(
+        &app,
+        "Repairing template files…",
+        Some("Copying the project template files from the app."),
+    );
+    start_flow(app);
+}
+
 /// Sets the real OS window title (the web UI calls this when the open screen changes).
 #[tauri::command]
 fn set_window_title(app: AppHandle, title: String) {
@@ -530,7 +604,12 @@ fn quit_app(app: AppHandle) {
 
 pub fn run() {
     let app = tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![retry_start, quit_app, set_window_title])
+        .invoke_handler(tauri::generate_handler![
+            retry_start,
+            repair_start,
+            quit_app,
+            set_window_title
+        ])
         .setup(|app| {
             let handle = app.handle().clone();
             let log_path = default_log_path();
@@ -574,4 +653,54 @@ pub fn run() {
             }
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::BTreeMap;
+
+    fn collect_disk(dir: &Path, prefix: &str, out: &mut BTreeMap<String, Vec<u8>>) {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries.filter_map(Result::ok) {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let rel = if prefix.is_empty() {
+                name
+            } else {
+                format!("{prefix}/{name}")
+            };
+            let path = entry.path();
+            if path.is_dir() {
+                collect_disk(&path, &rel, out);
+            } else if path.is_file() {
+                if let Ok(bytes) = std::fs::read(&path) {
+                    out.insert(rel, bytes);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn embedded_templates_match_every_repo_template_file() {
+        let repo = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..").join("templates");
+        let mut on_disk = BTreeMap::new();
+        collect_disk(&repo, "", &mut on_disk);
+        let embedded: BTreeMap<String, Vec<u8>> = embedded_templates::EMBEDDED_TEMPLATES
+            .iter()
+            .map(|(rel, bytes)| ((*rel).to_string(), bytes.to_vec()))
+            .collect();
+        assert!(on_disk.len() >= 19, "repo templates look incomplete: {}", on_disk.len());
+        assert_eq!(
+            embedded.keys().cloned().collect::<Vec<_>>(),
+            on_disk.keys().cloned().collect::<Vec<_>>(),
+            "embedded template file list must equal the repo templates tree"
+        );
+        for (rel, bytes) in &on_disk {
+            assert_eq!(embedded.get(rel), Some(bytes), "embedded bytes differ for {rel}");
+        }
+        assert!(embedded.contains_key("project/vitest.config.ts"));
+        assert!(embedded.contains_key("example-tool.ts"));
+    }
 }

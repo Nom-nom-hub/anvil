@@ -1,14 +1,11 @@
-import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { getDefaultEnvironment } from "@modelcontextprotocol/sdk/client/stdio.js";
-import { ReadBuffer, serializeMessage } from "@modelcontextprotocol/sdk/shared/stdio.js";
-import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
-import type { JSONRPCMessage } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import type { McpToolInfo } from "./mcp.js";
+import { ServerStdioTransport, exitPhrase, knownLocalCause, maskSecrets, stripAnsi } from "./stdio-transport.js";
 import { getServer } from "./projects.js";
 import {
   MASKED_SECRET,
@@ -79,7 +76,6 @@ type SmallestInput = { ok: true; value: Record<string, unknown> } | { ok: false;
 
 type SmallValue = { ok: true; value: unknown } | { ok: false; missing: string };
 
-const MAX_RAW_BYTES = 32 * 1024;
 let importCounter = 0;
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
@@ -98,11 +94,7 @@ function sentence(text: string): string {
 }
 
 function sanitizeText(text: string, secrets: string[]): string {
-  let output = text;
-  for (const secret of secrets) {
-    if (typeof secret === "string" && secret.length > 0) output = output.split(secret).join(MASKED_SECRET);
-  }
-  return output;
+  return maskSecrets(text, secrets).split("********").join(MASKED_SECRET);
 }
 
 function resolveSchema(raw: unknown, root: Record<string, unknown>, depth = 0): Record<string, unknown> | null {
@@ -296,209 +288,6 @@ function secretRefsFromHandler(handlerText: string): string[] {
   return names;
 }
 
-function captureChunk(chunks: Buffer[], chunk: Buffer): void {
-  chunks.push(Buffer.from(chunk));
-  let total = chunks.reduce((sum, item) => sum + item.length, 0);
-  while (total > MAX_RAW_BYTES && chunks.length > 1) {
-    const removed = chunks.shift();
-    total -= removed?.length ?? 0;
-  }
-  if (chunks.length === 1 && chunks[0]!.length > MAX_RAW_BYTES) chunks[0] = chunks[0]!.subarray(chunks[0]!.length - MAX_RAW_BYTES);
-}
-
-/**
- * Spawns the real server command with the same env block a client entry has, pipes stdio,
- * captures raw server output, and guarantees the child process and its children are gone
- * before close() resolves.
- */
-class ServerStdioTransport implements Transport {
-  onclose?: () => void;
-  onerror?: (error: Error) => void;
-  onmessage?: (message: JSONRPCMessage) => void;
-
-  exitInfo: { code: number | null; signal: NodeJS.Signals | null } | null = null;
-  spawnError: NodeJS.ErrnoException | null = null;
-  private child: ChildProcess | null = null;
-  private closing: Promise<void> | null = null;
-  private readonly readBuffer = new ReadBuffer({ maxBufferSize: 4 * 1024 * 1024 });
-  private readonly stdoutChunks: Buffer[] = [];
-  private readonly stderrChunks: Buffer[] = [];
-
-  constructor(
-    private readonly params: {
-      command: string;
-      args: string[];
-      cwd: string;
-      env: Record<string, string>;
-    },
-  ) {}
-
-  get stdoutText(): string {
-    return Buffer.concat(this.stdoutChunks).toString("utf8");
-  }
-
-  get stderrText(): string {
-    return Buffer.concat(this.stderrChunks).toString("utf8");
-  }
-
-  start(): Promise<void> {
-    return new Promise((resolve, reject) => {
-      let settled = false;
-      let child: ChildProcess;
-      try {
-        child = spawn(this.params.command, this.params.args, {
-          cwd: this.params.cwd,
-          env: this.params.env,
-          stdio: ["pipe", "pipe", "pipe"],
-          shell: false,
-          windowsHide: true,
-          detached: process.platform !== "win32",
-        });
-      } catch (error) {
-        this.spawnError = error as NodeJS.ErrnoException;
-        reject(error instanceof Error ? error : new Error(String(error)));
-        return;
-      }
-      this.child = child;
-      child.once("error", (error) => {
-        this.spawnError = error as NodeJS.ErrnoException;
-        if (!settled) {
-          settled = true;
-          reject(error);
-        }
-      });
-      child.once("spawn", () => {
-        if (!settled) {
-          settled = true;
-          resolve();
-        }
-      });
-      child.stdout?.on("data", (chunk: Buffer) => {
-        captureChunk(this.stdoutChunks, chunk);
-        try {
-          this.readBuffer.append(chunk);
-          this.drainMessages();
-        } catch (error) {
-          this.onerror?.(error instanceof Error ? error : new Error(String(error)));
-          void this.close();
-        }
-      });
-      child.stderr?.on("data", (chunk: Buffer) => {
-        captureChunk(this.stderrChunks, chunk);
-      });
-      child.stdin?.on("error", () => undefined);
-      child.once("close", (code, signal) => {
-        this.exitInfo = { code, signal };
-        if (!settled) {
-          settled = true;
-          reject(new Error("The server stopped before it started."));
-        }
-        this.onclose?.();
-      });
-    });
-  }
-
-  private drainMessages(): void {
-    while (true) {
-      const message = this.readBuffer.readMessage();
-      if (message === null) break;
-      this.onmessage?.(message);
-    }
-  }
-
-  send(message: JSONRPCMessage): Promise<void> {
-    const stdin = this.child?.stdin;
-    if (!stdin || stdin.destroyed || stdin.writableEnded) {
-      return Promise.reject(new Error("The server is not running."));
-    }
-    return new Promise((resolve, reject) => {
-      try {
-        stdin.write(serializeMessage(message), (error) => {
-          if (error) reject(error);
-          else resolve();
-        });
-      } catch (error) {
-        reject(error instanceof Error ? error : new Error(String(error)));
-      }
-    });
-  }
-
-  close(): Promise<void> {
-    if (!this.closing) this.closing = this.doClose();
-    return this.closing;
-  }
-
-  private waitForExit(ms: number): Promise<boolean> {
-    if (!this.child || this.exitInfo || this.spawnError) return Promise.resolve(Boolean(this.exitInfo));
-    const child = this.child;
-    return new Promise((resolve) => {
-      let finished = false;
-      const onClose = (): void => {
-        if (finished) return;
-        finished = true;
-        clearTimeout(timer);
-        resolve(true);
-      };
-      const timer = setTimeout(() => {
-        if (finished) return;
-        finished = true;
-        child.off("close", onClose);
-        resolve(Boolean(this.exitInfo));
-      }, ms);
-      child.once("close", onClose);
-    });
-  }
-
-  private killTree(force: boolean): void {
-    const child = this.child;
-    const pid = child?.pid;
-    if (!child || !pid || this.exitInfo) return;
-    if (process.platform === "win32") {
-      try {
-        const result = spawnSync("taskkill", ["/pid", String(pid), "/T", "/F"], { windowsHide: true, stdio: "ignore" });
-        if (result.error || result.status !== 0) child.kill("SIGKILL");
-      } catch {
-        try {
-          child.kill("SIGKILL");
-        } catch {
-          // The process already left.
-        }
-      }
-      return;
-    }
-    try {
-      process.kill(-pid, force ? "SIGKILL" : "SIGTERM");
-    } catch {
-      try {
-        child.kill(force ? "SIGKILL" : "SIGTERM");
-      } catch {
-        // The process already left.
-      }
-    }
-  }
-
-  private async doClose(): Promise<void> {
-    this.readBuffer.clear();
-    const child = this.child;
-    if (!child || this.exitInfo || this.spawnError) return;
-    try {
-      child.stdin?.end();
-    } catch {
-      // stdin may already be closed.
-    }
-    if (await this.waitForExit(400)) return;
-    if (process.platform === "win32") {
-      this.killTree(true);
-      await this.waitForExit(1500);
-      return;
-    }
-    this.killTree(false);
-    if (await this.waitForExit(300)) return;
-    this.killTree(true);
-    await this.waitForExit(1000);
-  }
-}
-
 class TestTimeoutError extends Error {
   constructor(readonly timeoutMs: number) {
     super("test timed out");
@@ -514,7 +303,7 @@ function timeoutLine(timeoutMs: number): string {
 }
 
 function cleanPrinted(raw: string, secrets: string[]): string {
-  const text = sanitizeText(raw, secrets);
+  const text = sanitizeText(stripAnsi(raw), secrets);
   const lines = text
     .split(/\r?\n/)
     .map((line) => line.trim())
@@ -557,14 +346,16 @@ function makeStartFailureLine(
 ): string {
   const print = extractPrinted(transport?.stderrText ?? "", transport?.stdoutText ?? "", secrets);
   const exited = Boolean(transport?.exitInfo);
+  const exit = exitPhrase(transport);
+  const cause = knownLocalCause(`${transport?.stderrText ?? ""}\n${transport?.stdoutText ?? ""}`);
   if (print.length > 0) {
-    return exited ? `The server stopped on start: ${print}.` : `The server did not finish the MCP handshake: ${print}.`;
+    if (exited) return `The server stopped on start: ${print}${exit ? ` (${exit})` : ""}.`;
+    const plainCause = cause ? ` ${cause}` : "";
+    return `The server did not finish the MCP handshake: ${print}.${plainCause}`;
   }
   if (exited) {
-    const info = transport!.exitInfo!;
-    if (info.code !== null) return `The server stopped on start before the MCP handshake (exit code ${info.code}).`;
-    if (info.signal) return `The server stopped on start before the MCP handshake (${info.signal}).`;
-    return "The server stopped on start before the MCP handshake.";
+    const plainCause = cause ? ` ${cause}` : "";
+    return `The server stopped on start before the MCP handshake (${exit}).${plainCause}`;
   }
   if (transport?.spawnError) {
     if (transport.spawnError.code === "ENOENT") return `The server could not start: ${command.command} was not found.`;
@@ -883,9 +674,12 @@ export async function testServer(slug: string, options: TestServerOptions = {}):
     failureLine = makeStartFailureLine(transport, handshakeError, command, secrets);
   } else if (listError) {
     const printed = extractPrinted(transport?.stderrText ?? "", transport?.stdoutText ?? "", secrets);
+    const exit = exitPhrase(transport);
     failureLine = printed.length > 0
-      ? `The server stopped before it listed its tools: ${printed}.`
-      : `The server did not answer tools/list: ${oneLine(cleanErrorReason(listError, secrets), secrets)}.`;
+      ? `The server stopped before it listed its tools: ${printed}${exit ? ` (${exit})` : ""}.`
+      : transport?.exitInfo
+        ? `The server stopped before it listed its tools (${exit}).`
+        : `The server did not answer tools/list: ${oneLine(cleanErrorReason(listError, secrets), secrets)}.`;
   }
 
   const passed = toolResults.filter((tool) => tool.status === "passed").length;

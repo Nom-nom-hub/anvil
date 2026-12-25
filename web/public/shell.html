@@ -225,6 +225,14 @@
         window.__anvilInvoke("retry_start");
       };
 
+      window.__anvilRepair = function () {
+        window.__anvilReset();
+        window.__anvilState.status = "Repairing template files…";
+        window.__anvilState.detail = "Copying the project template files from the app.";
+        window.__anvilRender();
+        window.__anvilInvoke("repair_start");
+      };
+
       window.__anvilQuit = function () {
         window.__anvilInvoke("quit_app");
       };
@@ -262,7 +270,8 @@
         <p class="log-label">Log file</p>
         <p id="log-path"></p>
         <div class="actions">
-          <button type="button" class="primary" onclick="window.__anvilRetry()">Retry</button>
+          <button type="button" class="primary" onclick="window.__anvilRepair()">Repair</button>
+          <button type="button" onclick="window.__anvilRetry()">Retry</button>
           <button type="button" onclick="window.__anvilQuit()">Quit</button>
         </div>
       </section>

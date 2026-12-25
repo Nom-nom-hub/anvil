@@ -170,11 +170,11 @@ jobs:
           - ``Anvil_${version}_x64_en-US.msi`` - MSI package for managed or scripted installs.
           - ``anvil-windows.zip`` - the installer, the MSI, a portable folder (``Anvil.exe`` plus its ``server`` folder) and ``README.md`` with install steps.
 
-          Changes in this build (v0.3.2):
-          - Every generated tool declares a strict zod output schema. The build writes it, tools/list returns it, the server returns matching structuredContent, and Test this server says whether each real reply fits its output schema.
-          - Briefs over 8 MB work: the New server box accepts up to 32 MB of text, shows the live size, and states the 32 MB limit in plain words.
-          - The "What this build does" page marks both claims Working. No claim stays Not yet.
-          - No other new server features. The existing pages, toolbar and dark look stay as they are.
+          Changes in this build (v0.3.3):
+          - Fixed missing project template files on Windows: every template is embedded in Anvil.exe, a startup self-check restores missing files, and the error screen names what is missing and offers Repair. Fresh install and update checks now compare the shipped template list with the installed list.
+          - Fixed missing tool files during a build: each tool is saved under the exact name src/registry.ts imports, drifted or missing tool files are repaired from the spec without a retry, every relative import under src/ is a hard gate, and a repeated error stops the build with the missing file and project folder named plainly.
+          - Fixed bare "Connection closed" errors: Test this server and the build's own server startup check show the real stderr and exit code, and a generated server must start and answer tools/list before a build is called done.
+          - Includes all v0.3.2 changes: strict output schemas, 32 MB briefs, and the Working claims. No other new features; the pages, toolbar and dark look stay as they are.
 
           The build is unsigned. Windows SmartScreen may warn the first time: choose More info, then Run anyway.
 

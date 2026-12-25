@@ -13,6 +13,7 @@ import {
 } from "./prompts.js";
 import { guardUntrusted } from "../untrusted.js";
 import { extractJsonObject, normalizeSpec, serverSpecSchema, type ServerSpec } from "./spec.js";
+import { routeToolWrite, toolRelPath } from "./source-check.js";
 
 export type LogLevel = "info" | "accent" | "ok" | "warn" | "error" | "dim";
 export type LogFn = (level: LogLevel, text: string) => void;
@@ -236,7 +237,7 @@ export async function writeToolFiles(
   const allNames = spec.tools.map((tool) => tool.name);
 
   for (const tool of spec.tools) {
-    const relPath = `src/tools/${tool.name}.ts`;
+    const relPath = toolRelPath(tool.name);
     log("accent", `> writing ${relPath}`);
     const messages: ChatMessage[] = [
       { role: "system", content: buildWriteSystemPrompt() },
@@ -286,11 +287,16 @@ export async function writeToolFiles(
           messages.push({ role: "tool", toolCallId: call.id, name: call.name, content: rejected.text });
           continue;
         }
-        emitWrite(target, content, "model");
-        const saved = guardUntrusted(`Saved ${target} (${linesOf(content)} lines).`, `${call.name} result`);
-        activity?.({ kind: "result", status: "ok", title: "Saved", text: `${target} (${linesOf(content)} lines)`, ...(saved.untrusted ? { untrusted: true } : {}) });
+        const exactTarget = routeToolWrite(target, content, spec, relPath);
+        if (exactTarget !== target) {
+          log("warn", `  the model wrote ${requested || target}; saved it as ${exactTarget} (the name the registry imports)`);
+          activity?.({ kind: "info", status: "ok", title: "Exact tool path", text: `Model path ${requested || target} was saved as ${exactTarget}.` });
+        }
+        emitWrite(exactTarget, content, "model");
+        const saved = guardUntrusted(`Saved ${exactTarget} (${linesOf(content)} lines).`, `${call.name} result`);
+        activity?.({ kind: "result", status: "ok", title: "Saved", text: `${exactTarget} (${linesOf(content)} lines)`, ...(saved.untrusted ? { untrusted: true } : {}) });
         messages.push({ role: "tool", toolCallId: call.id, name: call.name, content: saved.text });
-        if (target === relPath) done = true;
+        if (exactTarget === relPath) done = true;
       }
     }
 
@@ -390,12 +396,14 @@ export async function fixProject(
       activity?.({ kind: "tool", status: "ok", title: call.name, text: `${call.name} → ${rel || "(no path)"}` });
       const content = typeof args?.content === "string" ? args.content : "";
       if (call.name === "write_file" && rel && content && isAllowedFixPath(rel)) {
-        emitWrite(rel, content, "model");
+        const exactRel = rel.startsWith("src/tools/") ? routeToolWrite(rel, content, spec) : rel;
+        if (exactRel !== rel) log("warn", `  the model wrote ${rel}; saved it as ${exactRel} (the name the registry imports)`);
+        emitWrite(exactRel, content, "model");
         writes += 1;
         roundWrites += 1;
-        log("ok", `  model rewrote ${rel} (${linesOf(content)} lines)`);
-        const saved = guardUntrusted(`Saved ${rel}.`, `${call.name} result`);
-        activity?.({ kind: "result", status: "ok", title: "Saved", text: `${rel} (${linesOf(content)} lines)`, ...(saved.untrusted ? { untrusted: true } : {}) });
+        log("ok", `  model rewrote ${exactRel} (${linesOf(content)} lines)`);
+        const saved = guardUntrusted(`Saved ${exactRel}.`, `${call.name} result`);
+        activity?.({ kind: "result", status: "ok", title: "Saved", text: `${exactRel} (${linesOf(content)} lines)`, ...(saved.untrusted ? { untrusted: true } : {}) });
         messages.push({ role: "tool", toolCallId: call.id, name: call.name, content: saved.text });
       } else {
         const reason = call.name !== "write_file" ? `Anvil only accepts write_file and read_file here, not ${call.name}.` : !rel ? "The tool call had no path." : !content ? "The tool call had no file content." : `Path "${rel}" is not allowed for fixes.`;

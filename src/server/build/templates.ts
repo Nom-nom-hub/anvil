@@ -53,26 +53,35 @@ export function resolveTemplatesDir(moduleUrl: string = import.meta.url): string
   return path.resolve(moduleDir, "..", "..", "..", "templates");
 }
 
+/** Plain message naming the template file that is missing, without a raw path. */
+export function templateMissingMessage(relativeToTemplates: string): string {
+  const plainName = relativeToTemplates.split(/[\\/]/).join("/");
+  return `Anvil could not start the project template because the file ${plainName} is missing from the install. Press Repair, or install Anvil again.`;
+}
+
 /** Thrown when a template file cannot be read. The message is plain; the path stays in `filePath`. */
 export class TemplateFileError extends Error {
   readonly filePath: string;
+  readonly relativePath: string;
   readonly code: string | undefined;
 
-  constructor(filePath: string, cause: unknown) {
-    super(TEMPLATE_MISSING_MESSAGE);
+  constructor(filePath: string, cause: unknown, relativePath?: string) {
+    super(relativePath ? templateMissingMessage(relativePath) : TEMPLATE_MISSING_MESSAGE);
     this.name = "TemplateFileError";
     this.filePath = filePath;
+    this.relativePath = relativePath ?? path.basename(filePath);
     this.code = (cause as NodeJS.ErrnoException | undefined)?.code;
   }
 }
 
 /** Reads one template file, relative to the templates folder. */
 export function readTemplateFile(relativeToTemplates: string, moduleUrl: string = import.meta.url): string {
+  const normalized = relativeToTemplates.split(path.sep).join("/");
   const file = path.join(resolveTemplatesDir(moduleUrl), relativeToTemplates);
   try {
     return fs.readFileSync(file, "utf8");
   } catch (error) {
-    throw new TemplateFileError(file, error);
+    throw new TemplateFileError(file, error, normalized);
   }
 }
 
@@ -120,7 +129,7 @@ export function templatesHealth(moduleUrl: string = import.meta.url): TemplatesH
 export function plainBuildError(error: unknown): { message: string; detail: string | null } {
   if (error instanceof TemplateFileError) {
     return {
-      message: TEMPLATE_MISSING_MESSAGE,
+      message: error.message,
       detail: `template file missing: ${error.filePath}${error.code ? ` (${error.code})` : ""}`,
     };
   }

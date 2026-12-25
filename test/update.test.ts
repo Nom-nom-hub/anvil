@@ -281,9 +281,13 @@ describe("update download manager", () => {
     const scriptPath = calls[0]?.args[2] as string;
     expect(calls[0]?.args.slice(0, 2)).toEqual(["/d", "/c"]);
     const script = fs.readFileSync(scriptPath, "utf8");
-    expect(script).toContain(`"${manager.installerPath}" /S`);
+    expect(script).toContain(`"${manager.installerPath}" /S /UPDATE`);
     expect(script).toContain(`start "" "${path.join(localAppData, "Anvil", "Anvil.exe")}"`);
-    expect(script).toContain("ping -n 4 127.0.0.1");
+    expect(script).toContain(`set "OLD_PID=${process.pid}"`);
+    expect(script).toContain(":wait_backend");
+    expect(script).toContain('tasklist /FI "PID eq %OLD_PID%"');
+    expect(script).toContain(":run_update");
+    expect(script).toContain("if errorlevel 1 exit /b %errorlevel%");
     // The helper never points at the user's data folder in %USERPROFILE%\Anvil.
     expect(script).not.toContain("USERPROFILE");
   });

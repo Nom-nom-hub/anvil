@@ -1,12 +1,13 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "The startup screen bundled with the app (local origin): its Retry, Quit and window title commands.",
+  "description": "The startup screen bundled with the app (local origin): its Repair, Retry, Quit and window title commands.",
   "windows": ["main"],
   "local": true,
   "permissions": [
     "core:default",
     "allow-retry-start",
+    "allow-repair-start",
     "allow-quit-app",
     "allow-set-window-title"
   ]

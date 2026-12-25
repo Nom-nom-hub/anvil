@@ -215,9 +215,27 @@ const nodeKey = Object.keys(entries).find((name) => name.endsWith("/node.exe") |
 if (!nodeKey) throw new Error("node.exe not found in the Node.js zip");
 fs.writeFileSync(path.join(outDir, "node.exe"), entries[nodeKey]);
 
-// 4. The bundled server must carry every project template file.
-for (const rel of ["templates/example-tool.ts", "templates/project/vitest.config.ts", "templates/project/Dockerfile.tpl"]) {
-  if (!fs.existsSync(path.join(outDir, rel))) throw new Error(`bundle-server: missing bundled server file ${rel}`);
+// 4. The bundled server must carry every project template file, compared as a full list.
+function templateList(root) {
+  const out = [];
+  const walk = (dir, prefix) => {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
+      if (entry.isDirectory()) walk(path.join(dir, entry.name), rel);
+      else if (entry.isFile()) out.push(rel);
+    }
+  };
+  walk(root, "");
+  return out.sort();
 }
-
+const shipped = templateList(path.join(root, "templates"));
+const bundled = fs.existsSync(path.join(outDir, "templates")) ? templateList(path.join(outDir, "templates")) : [];
+if (shipped.length < 19 || shipped.join("\n") !== bundled.join("\n")) {
+  const missing = shipped.filter((rel) => !bundled.includes(rel));
+  const extra = bundled.filter((rel) => !shipped.includes(rel));
+  throw new Error(
+    `bundle-server: bundled templates differ from the repo templates (shipped ${shipped.length}, bundled ${bundled.length}; missing: ${missing.join(", ") || "none"}; extra: ${extra.join(", ") || "none"})`,
+  );
+}
+console.log(`bundle-server: all ${shipped.length} template files are in server/templates`);
 console.log("bundle-server: wrote", outDir);
