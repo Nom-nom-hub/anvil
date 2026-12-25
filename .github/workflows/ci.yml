@@ -139,10 +139,21 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $ErrorActionPreference = "Continue"
+          $ErrorActionPreference = "Stop"
           $version = (Get-Content "package.json" | ConvertFrom-Json).version
           $tag = "v$version"
           $hash = (Get-Content "anvil-windows.zip.sha256.txt") -replace "SHA256 ", ""
+          $expected = @("anvil-windows.zip", "Anvil-Setup.exe", "Anvil_${version}_x64-setup.exe", "Anvil_${version}_x64_en-US.msi")
+          $assets = Join-Path (Get-Location).Path "dist\release-assets"
+          $files = @()
+          foreach ($name in $expected) {
+            $path = Join-Path $assets $name
+            if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "Release asset is missing before upload: $path" }
+            $info = Get-Item -LiteralPath $path
+            if ($info.Length -le 0) { throw "Release asset is empty: $path" }
+            Write-Host "Release asset ready: $($info.FullName) ($($info.Length) bytes)"
+            $files += $info.FullName
+          }
           $notes = @"
           Anvil $tag for Windows (Tauri 2 desktop app).
 
@@ -152,24 +163,38 @@ jobs:
           - ``Anvil_${version}_x64_en-US.msi`` - MSI package for managed or scripted installs.
           - ``anvil-windows.zip`` - the installer, the MSI, a portable folder (``Anvil.exe`` plus its ``server`` folder) and ``README.md`` with install steps.
 
-          Changes in this build (v0.2.3 hotfix):
-          - Fixed: a build failed at once with ENOENT because the installed ``server`` folder had no ``templates`` folder. The templates now ship inside ``server/templates`` in the portable folder, the NSIS installer and the MSI.
-          - The server finds its template files from its own code path (the real path of the running module), never from the working folder or from the exe folder.
-          - ``GET /api/health`` now includes ``templates``: the resolved path, the file count and any missing files. The shell and the Windows launch check both require ``templates.ok=true`` before the app opens.
-          - If a build fails for a local reason (a missing template file or a missing file on disk), the feed and the error panel show one plain sentence. The file path and error code go to the log file only. Model and API errors are still shown as they are.
-          - The app has one real title bar and no sidebar: the fake in-app title bar and the website-style side panel are gone. One compact toolbar row under the Windows title bar holds plain-text tabs (New server, Servers, Tools, Inspector & tests, Package, Model API) with the engine status at the right end.
-          - The window opens maximized. The real window title follows the page: "Anvil — new server", "Anvil — servers", "Anvil — tools", "Anvil — inspector & tests", "Anvil — package", "Anvil — model API".
-          - Windows CI now compares every file of the repo ``templates`` tree with the installed NSIS folder, the MSI payload and the portable folder, and the Windows launch check proves the server's resolver finds all of them, the window opens maximized and the toolbar UI renders.
+          Changes in this build (v0.2.4):
+          - Anvil can now update itself: on launch (and from "Check for updates" on the Model API screen) it asks GitHub for the latest release. If a newer version exists, a plain bar shows "Anvil <version> is ready" with the download size and an Update button. Update downloads ``Anvil-Setup.exe`` to a temp folder with progress and a Cancel button, checks the file, runs the installer silently and relaunches Anvil. Your servers, models and settings in ``%USERPROFILE%\Anvil`` are not touched. Nothing is installed unless you press Update.
+          - Fixed: the model dropdowns now open, take a click or the keyboard, and keep the picked model after you close and reopen the app. The picked model is sent to the engine on the next call.
+          - The New server screen no longer shows the "What 'production' adds" list. Generated servers still get all of those features.
+          - The build screen shows one live status line ("Generating the tool spec", "Writing the project files", "Installing dependencies", "Running tests", "Done") instead of the numbered 1-5 step list. The build log stays full width below it.
+          - Run tests now sits only on Inspector & tests. Export bundle now sits only on Package.
+          - Installing over an older version keeps your servers, settings and data in ``%USERPROFILE%\Anvil``.
 
           The build is unsigned. Windows SmartScreen may warn the first time: choose More info, then Run anyway.
 
           SHA-256 of ``anvil-windows.zip``: $hash
           "@
+          $ErrorActionPreference = "Continue"
           gh release view $tag *> $null
-          if ($LASTEXITCODE -ne 0) {
+          $exists = ($LASTEXITCODE -eq 0)
+          $ErrorActionPreference = "Stop"
+          if (-not $exists) {
             gh release create $tag --target main --title "Anvil $tag - Windows desktop app" --notes $notes
           } else {
             gh release edit $tag --notes $notes
           }
-          gh release upload $tag "$assets/anvil-windows.zip" "$assets/Anvil-Setup.exe" "$assets/Anvil_${version}_x64-setup.exe" "$assets/Anvil_${version}_x64_en-US.msi" --clobber
-          gh release view $tag --json url,assets
+          if ($LASTEXITCODE -ne 0) { throw "Could not create or update release $tag" }
+          Write-Host "Uploading $($files.Count) assets to release $tag"
+          gh release upload $tag @files --clobber
+          if ($LASTEXITCODE -ne 0) { throw "gh release upload failed for release $tag" }
+          $json = (gh release view $tag --json assets | Out-String)
+          if ($LASTEXITCODE -ne 0) { throw "Could not read back release $tag" }
+          $listed = @(($json | ConvertFrom-Json).assets)
+          foreach ($name in $expected) {
+            $found = @($listed | Where-Object { $_.name -eq $name })
+            if ($found.Count -ne 1) { throw "Release $tag is missing asset $name after upload. Assets on the release: $((@($listed | ForEach-Object { $_.name })) -join ', ')" }
+            if ([int64]$found[0].size -le 0) { throw "Release $tag asset $name has size $($found[0].size)" }
+            Write-Host "Release asset verified on $tag: $name ($($found[0].size) bytes)"
+          }
+          Write-Host "RELEASE ASSETS VERIFIED on $tag : $($expected -join ', ')"
