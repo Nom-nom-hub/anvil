@@ -10,7 +10,7 @@ export function DoesScreen() {
         <div className="card-h">
           What this build does
           <span className="sub">
-            {working} Working · {notYet} Not yet
+            {working} Working · {notYet} Not yet
           </span>
         </div>
         <div className="card-b">
@@ -25,7 +25,7 @@ export function DoesScreen() {
                       <span className="does-title">{claim.title}</span>
                       <span className={`does-label ${claim.label === "Working" ? "ok" : "not-yet"}`}>{claim.label}</span>
                     </div>
-                    <p>~�laim.line}</p>
+                    <p>{claim.line}</p>
                   </li>
                 ))}
               </ul>

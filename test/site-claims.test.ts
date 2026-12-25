@@ -52,4 +52,11 @@ describe("What this build does page", () => {
 
   it("does not repeat the Not yet promises on the other app screens", () => {
     const screens = ["BuildScreen", "ConnectScreen", "ServersScreen", "ShipScreen", "TestsScreen", "ToolsScreen"].map((name) =>
-      read(`web/src/screens/${nameG7†’À¢“°¢f÷"†6öç7BFW‡Böb67&VVç2’°¢W‡V7B‡FW‡B’ææ÷BçFôÖF6‚‚ö÷WGWB66†VÖÇ66†VÖ2öâWfW'’–çWBæB÷WGWBö’“°¢W‡V7B‡FW‡B’ææ÷BçFôÖF6‚‚öç’ÆVæwF‡ÆV6‚VçG'’Föö·ÆWfW'’f–ÆRw&—FWÆ6†V6·7VÒö’“°¢Ð¢Ò“°§Ò“°
+      read(`web/src/screens/${name}.tsx`),
+    );
+    for (const text of screens) {
+      expect(text).not.toMatch(/output schema|schemas on every input and output/i);
+      expect(text).not.toMatch(/any length|each entry took|every file write|checksum/i);
+    }
+  });
+});
