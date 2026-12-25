@@ -1,3 +1,4 @@
+# bootstrap v2
 name: bootstrap-anvil
 on: push
 permissions:
@@ -18,7 +19,7 @@ jobs:
           exec >> "$LOG" 2>&1
           cd "$GITHUB_WORKSPACE"
           set +e
-          echo "runner=$RUNNER_OS sha=$GITHUB_SHA"
+          echo "runner=$RUNNER_OS sha=$GITHUB_SHA v2"
           git status --short | head -20
           git branch -a
           if [ ! -d anvil-src ]; then echo "no chunks folder, nothing to do"; exit 0; fi
