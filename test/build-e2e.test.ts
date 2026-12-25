@@ -1,0 +1,215 @@
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { createServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
+import { strFromU8, unzipSync } from "fflate";
+import { buildManager, type BuildEvent } from "../src/server/build/pipeline.js";
+import { runProjectTests } from "../src/server/build/verify.js";
+import { callMcpTool, listMcpTools } from "../src/server/mcp.js";
+import { getServer, listServers } from "../src/server/projects.js";
+import { buildConnect, buildZip, npmPack, releaseChecks } from "../src/server/ship.js";
+import { createScriptedBuilder, STRIPE_SPEC } from "./support/scripted-builder.js";
+
+const BRIEF =
+  "Connect to the Stripe API so an assistant can list customers, read invoices and create payment links. Read-only except payment links. Use our sandbox key and keep it in the OS keychain.";
+
+let home: string;
+let previousHome: string | undefined;
+let api: Server;
+let apiUrl: string;
+const apiHits: string[] = [];
+const SANDBOX_KEY = "sk_test_fake_anvil_key_123456";
+
+beforeAll(async () => {
+  previousHome = process.env.ANVIL_HOME;
+  home = fs.mkdtempSync(path.join(os.tmpdir(), "anvil-e2e-"));
+  process.env.ANVIL_HOME = home;
+  api = createServer((req, res) => {
+    apiHits.push(`${req.method} ${req.url}`);
+    const auth = req.headers.authorization ?? "";
+    if (auth !== `Bearer ${SANDBOX_KEY}`) {
+      res.writeHead(401, { "content-type": "application/json" });
+      res.end(JSON.stringify({ error: { message: `Invalid API key provided: ${auth}` } }));
+      return;
+    }
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify({ data: [{ id: "cus_1", email: "ada@example.com", name: "Ada", status: "active" }] }));
+  });
+  await new Promise<void>((resolve) => api.listen(0, "127.0.0.1", resolve));
+  apiUrl = `http://127.0.0.1:${(api.address() as AddressInfo).port}`;
+});
+
+afterAll(async () => {
+  await new Promise<void>((resolve) => api.close(() => resolve()));
+  if (previousHome === undefined) delete process.env.ANVIL_HOME;
+  else process.env.ANVIL_HOME = previousHome;
+  fs.rmSync(home, { recursive: true, force: true });
+});
+
+function waitForDone(buildId: string): Promise<Extract<BuildEvent, { type: "done" }>> {
+  return new Promise((resolve) => {
+    const past = buildManager.history(buildId).find((event) => event.type === "done");
+    if (past && past.type === "done") {
+      resolve(past);
+      return;
+    }
+    const unsubscribe = buildManager.subscribe(buildId, (event) => {
+      if (event.type === "done") {
+        unsubscribe();
+        resolve(event);
+      }
+    });
+  });
+}
+
+function logDump(buildId: string): string {
+  const view = buildManager.get(buildId);
+  return (view?.logs ?? []).map((entry) => entry.text).join("\n");
+}
+
+describe("end-to-end build with a scripted provider (real install, build, tests, MCP, export)", () => {
+  it("builds stripe-ops, verifies it, inspects it over MCP and packages it", async () => {
+    const provider = createScriptedBuilder();
+    const { buildId } = buildManager.start({ brief: BRIEF }, { provider, model: "fake-builder", providerId: "ollama-local", label: "Ollama local" });
+    const done = await waitForDone(buildId);
+    const view = buildManager.get(buildId);
+
+    expect(done.status, logDump(buildId)).toBe("ready");
+    expect(done.slug).toBe("stripe-ops");
+    expect(view?.steps.every((step) => step.status === "done")).toBe(true);
+    expect(view?.metrics.tools).toBe(4);
+    expect(view?.metrics.attempts).toBe(1);
+    expect(view?.metrics.securityFindings).toBe(0);
+    expect(view?.metrics.testsTotal).toBeGreaterThan(20);
+    expect(view?.metrics.testsPassed).toBe(view?.metrics.testsTotal);
+
+    // The log is built from real events: model writes, test counts, MCP tools/list.
+    const logs = logDump(buildId);
+    expect(logs).toContain("model wrote src/tools/list_customers.ts");
+    expect(logs).toContain("contract 5/5");
+    expect(logs).toContain("tools/list answered with 4 tools over MCP stdio");
+    expect(provider.calls.some((call) => call.tools?.some((tool) => tool.name === "write_file"))).toBe(true);
+
+    const { dir, meta } = getServer("stripe-ops");
+    for (const rel of [
+      "src/server.ts",
+      "src/http.ts",
+      "src/auth.ts",
+      "src/tools/list_customers.ts",
+      "src/tools/get_invoice.ts",
+      "src/tools/create_payment_link.ts",
+      "src/tools/delete_customer.ts",
+      "src/registry.ts",
+      "test/contract.test.ts",
+      "test/snapshot.test.ts",
+      "test/errors.test.ts",
+      "test/security.test.ts",
+      "dist/server.js",
+      "README.md",
+      "SECURITY.md",
+      "docs/tools.md",
+      "Dockerfile",
+      "server.json",
+      "package.json",
+      "package-lock.json",
+    ]) {
+      expect(fs.existsSync(path.join(dir, rel)), rel).toBe(true);
+    }
+    expect(meta.tests?.ok).toBe(true);
+    expect(meta.tests?.suites.map((suite) => suite.key)).toEqual(["contract", "snapshot", "errors", "security"]);
+    expect(meta.tests?.suites.find((suite) => suite.key === "contract")?.passed).toBe(5);
+    expect(listServers().map((server) => server.slug)).toContain("stripe-ops");
+
+    // Tools screen data: real tools/list from the built server over MCP stdio.
+    const tools = await listMcpTools(dir);
+    expect(tools.map((tool) => tool.name)).toEqual(STRIPE_SPEC.tools.map((tool) => tool.name));
+    expect(tools[0]?.inputSchema.additionalProperties).toBe(false);
+    expect(tools[0]?.annotations).toMatchObject({ readOnlyHint: true, destructiveHint: false });
+    expect(tools[3]?.annotations).toMatchObject({ readOnlyHint: false, destructiveHint: true });
+    expect(tools[3]?.inputSchema.required).toContain("confirm");
+
+    // Inspector: a real tools/call over MCP that reaches the stub Stripe API through the generated HTTP client.
+    const secretEnv = { STRIPE_API_KEY: SANDBOX_KEY, API_BASE_URL: apiUrl };
+    const called = await callMcpTool(dir, "list_customers", { email: "ada@example.com", limit: 2 }, { env: secretEnv });
+    expect(called.isError, called.text).toBe(false);
+    expect(called.json).toMatchObject({ ok: true, data: { count: 1 } });
+    expect(apiHits).toContain("GET /v1/list_customers?email=ada%40example.com&limit=2");
+
+    // Without a secret the generated server returns its typed error, not a crash.
+    const missing = await callMcpTool(dir, "get_invoice", { invoice_id: "in_2b91" });
+    expect(missing.isError).toBe(true);
+    expect(missing.json).toMatchObject({ ok: false, error: { code: "AUTH_MISSING" } });
+
+    // Unknown keys are rejected before the handler runs.
+    const invalid = await callMcpTool(dir, "list_customers", { email: "ada@example.com", unexpected_extra_key: true }, { env: secretEnv });
+    expect(invalid.isError).toBe(true);
+
+    // Wrong key: the stub echoes the Authorization header; the generated client redacts it.
+    const wrong = await callMcpTool(dir, "list_customers", { limit: 1 }, { env: { STRIPE_API_KEY: "sk_test_wrong_key_abcdef123456", API_BASE_URL: apiUrl } });
+    expect(wrong.isError).toBe(true);
+    expect(wrong.text).toContain("UNAUTHORIZED");
+    expect(wrong.text).not.toContain("sk_test_wrong_key_abcdef123456");
+
+    // Package screen: every release check is computed from real state and passes.
+    const report = await releaseChecks(meta, dir);
+    expect(report.checks.filter((check) => !check.ok)).toEqual([]);
+    expect(report.checks).toHaveLength(7);
+    expect(report.tools).toHaveLength(4);
+
+    // Connect snippets point at the real built entry point.
+    const connect = buildConnect("stripe-ops", meta, dir);
+    const claude = connect.claude as { mcpServers: Record<string, { command: string; args: string[]; env: Record<string, string> }> };
+    expect(claude.mcpServers["stripe-ops"]?.args[0]).toBe(path.join(dir, "dist", "server.js"));
+    expect(fs.existsSync(claude.mcpServers["stripe-ops"]?.args[0] ?? "")).toBe(true);
+    expect(claude.mcpServers["stripe-ops"]?.env.STRIPE_API_KEY).toContain("your Stripe key");
+    expect((connect.vscode as { servers: Record<string, unknown> }).servers["stripe-ops"]).toEqual({ type: "http", url: "http://127.0.0.1:8787/mcp" });
+
+    // Export: a real zip with sources, dist and lockfile, and no node_modules.
+    const zip = buildZip("stripe-ops", dir);
+    const entries = unzipSync(zip.data);
+    const names = Object.keys(entries);
+    expect(names).toContain("stripe-ops/dist/server.js");
+    expect(names).toContain("stripe-ops/src/tools/list_customers.ts");
+    expect(names).toContain("stripe-ops/package-lock.json");
+    expect(names).toContain("stripe-ops/docs/tools.md");
+    expect(names.some((name) => name.includes("node_modules") || name.includes("/.anvil/") || name.includes("test-results"))).toBe(false);
+    expect(strFromU8(entries["stripe-ops/server.json"] ?? new Uint8Array())).toContain("io.github.anvil/stripe-ops");
+
+    // A real npm tarball for the generated package.
+    const packed = await npmPack("stripe-ops", dir);
+    expect(packed.fileName).toMatch(/\.tgz$/);
+    expect(fs.existsSync(path.join(dir, "export", packed.fileName))).toBe(true);
+
+    // Run the generated test suite again from the Inspector path.
+    const rerun = await runProjectTests(dir);
+    expect(rerun.result.code).toBe(0);
+    expect(rerun.tests?.ok).toBe(true);
+    expect(rerun.tests?.passed).toBe(meta.tests?.passed);
+  });
+
+  it("feeds a real TypeScript error back to the model and passes on the second attempt", async () => {
+    const provider = createScriptedBuilder({ brokenFirstWrite: true });
+    const { buildId } = buildManager.start({ brief: BRIEF }, { provider, model: "fake-builder", providerId: "ollama-local", label: "Ollama local" });
+    const done = await waitForDone(buildId);
+    const view = buildManager.get(buildId);
+
+    expect(done.status, logDump(buildId)).toBe("ready");
+    expect(done.slug).toBe("stripe-ops-2");
+    expect(view?.metrics.attempts).toBe(2);
+    const logs = logDump(buildId);
+    expect(logs).toContain("TypeScript build failed");
+    expect(logs).toContain("sending the real error back to fake-builder");
+    expect(logs).toContain("model rewrote src/tools/list_customers.ts");
+
+    const fixCall = provider.calls.find((call) => (call.messages[0]?.content ?? "").includes("failed verification"));
+    expect(fixCall?.messages[1]?.content).toContain("Type 'string' is not assignable to type 'number'");
+    expect(fixCall?.tools?.map((tool) => tool.name)).toEqual(["write_file", "read_file"]);
+
+    const { meta } = getServer("stripe-ops-2");
+    expect(meta.status).toBe("ready");
+    expect(meta.tests?.ok).toBe(true);
+    expect(meta.buildAttempts).toBe(2);
+  });
+});

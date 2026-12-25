@@ -1,0 +1,10 @@
+node_modules/
+dist-server/
+web/dist/
+*.log
+.DS_Store
+.anvil-test-results.json
+coverage/
+*.tgz
+.env
+.env.*

@@ -1,0 +1,216 @@
+export type ProviderId = "ollama-local" | "ollama-cloud" | "anthropic" | "openai" | "openrouter";
+
+export interface ProviderDef {
+  id: ProviderId;
+  label: string;
+  short: string;
+  description: string;
+  defaultBaseUrl: string;
+  requiresKey: boolean;
+  keyLabel: string;
+  modelPlaceholder: string;
+}
+
+export interface LastTest {
+  ok: boolean;
+  latencyMs: number;
+  detail: string;
+  at: string;
+  provider: ProviderId;
+  model: string;
+}
+
+export interface PublicConfig {
+  configured: boolean;
+  provider: ProviderId | null;
+  label: string | null;
+  baseUrl: string | null;
+  model: string | null;
+  hasKey: boolean;
+  requiresKey: boolean;
+  keyStorage: "keychain" | "local-file";
+  lastTest: LastTest | null;
+  providers: ProviderDef[];
+}
+
+export interface SuiteResult {
+  key: string;
+  name: string;
+  passed: number;
+  failed: number;
+  total: number;
+  failures: string[];
+}
+
+export interface TestSummary {
+  passed: number;
+  failed: number;
+  total: number;
+  ok: boolean;
+  suites: SuiteResult[];
+}
+
+export interface Finding {
+  severity: "high" | "medium" | "low";
+  file: string;
+  message: string;
+}
+
+export interface ServerSpec {
+  slug: string;
+  displayName: string;
+  description: string;
+  packageName: string;
+  api: { name: string; baseUrl: string; docsUrl?: string };
+  auth: { secretName: string; header: string; scheme: "Bearer" | "raw" };
+  tools: Array<{ name: string; title?: string; description: string; kind: "read" | "write" | "destructive"; timeoutMs?: number; retries?: number }>;
+}
+
+export interface ServerMeta {
+  slug: string;
+  packageName: string;
+  displayName: string;
+  description: string;
+  brief: string;
+  status: "ready" | "needs_review" | "failed";
+  provider: string;
+  providerLabel: string;
+  model: string;
+  createdAt: string;
+  lastBuildAt: string;
+  durationMs: number;
+  tools: string[];
+  tests: TestSummary | null;
+  testsRanAt: string | null;
+  buildAttempts: number;
+  security: { findings: Finding[]; scannedFiles: number };
+  spec: ServerSpec;
+  files: string[];
+  secretName: string;
+  lastError?: string;
+}
+
+export interface McpTool {
+  name: string;
+  title?: string;
+  description?: string;
+  inputSchema: Record<string, unknown>;
+  annotations: Record<string, unknown>;
+}
+
+export interface ReleaseCheck {
+  label: string;
+  ok: boolean;
+}
+
+export interface PackageData {
+  connect: { claude: unknown; cursor: unknown; vscode: unknown; note: string };
+  checks: ReleaseCheck[];
+  tools: McpTool[] | null;
+  npmTarball: string | null;
+  dockerAvailable: boolean;
+}
+
+export interface InspectOutcome {
+  ok: boolean;
+  isError: boolean;
+  text: string;
+  json?: unknown;
+  durationMs: number;
+  calledAt: string;
+}
+
+export type StepKey = "spec" | "implementation" | "tests" | "security" | "docs";
+export type StepStatus = "pending" | "running" | "done" | "failed" | "skipped";
+
+export interface BuildStepState {
+  key: StepKey;
+  label: string;
+  status: StepStatus;
+  startedAt?: number;
+  endedAt?: number;
+}
+
+export interface BuildMetrics {
+  tools: number;
+  testsPassed: number;
+  testsTotal: number;
+  securityFindings: number;
+  attempts: number;
+}
+
+export type LogLevel = "info" | "accent" | "ok" | "warn" | "error" | "dim";
+
+export interface LogEntry {
+  level: LogLevel;
+  text: string;
+  at: number;
+}
+
+export interface BuildView {
+  id: string;
+  slug: string | null;
+  status: "running" | "ready" | "needs_review" | "failed";
+  brief: string;
+  providerLabel: string;
+  model: string;
+  steps: BuildStepState[];
+  metrics: BuildMetrics;
+  logs: LogEntry[];
+  error: string | null;
+  startedAt: number;
+  endedAt: number | null;
+  files: string[];
+}
+
+export type BuildEvent =
+  | { seq: number; type: "log"; level: LogLevel; text: string; at: number }
+  | { seq: number; type: "step"; step: BuildStepState }
+  | { seq: number; type: "metrics"; metrics: BuildMetrics }
+  | { seq: number; type: "done"; status: "ready" | "needs_review" | "failed"; slug: string; error?: string };
+
+export async function api<T>(path: string, init?: RequestInit): Promise<T> {
+  const response = await fetch(path, {
+    ...init,
+    headers: { ...(init?.body ? { "content-type": "application/json" } : {}), ...(init?.headers ?? {}) },
+  });
+  const text = await response.text();
+  let data: unknown;
+  try {
+    data = text ? JSON.parse(text) : undefined;
+  } catch {
+    data = text;
+  }
+  if (!response.ok) {
+    const message = data && typeof data === "object" && "error" in data ? String((data as { error?: unknown }).error) : `Request failed (${response.status})`;
+    throw new Error(message);
+  }
+  return data as T;
+}
+
+export function post<T>(path: string, body: unknown): Promise<T> {
+  return api<T>(path, { method: "POST", body: JSON.stringify(body) });
+}
+
+export function timeAgo(iso: string): string {
+  const then = new Date(iso).getTime();
+  if (!Number.isFinite(then)) return "–";
+  const seconds = Math.max(0, Math.round((Date.now() - then) / 1000));
+  if (seconds < 10) return "just now";
+  if (seconds < 60) return `${seconds}s ago`;
+  const minutes = Math.round(seconds / 60);
+  if (minutes < 60) return `${minutes}m ago`;
+  const hours = Math.round(minutes / 60);
+  if (hours < 24) return `${hours}h ago`;
+  const days = Math.round(hours / 24);
+  return days === 1 ? "yesterday" : `${days}d ago`;
+}
+
+export function formatDuration(ms: number): string {
+  if (!Number.isFinite(ms) || ms < 0) return "–";
+  if (ms < 1000) return `${Math.round(ms)}ms`;
+  if (ms < 60_000) return `${(ms / 1000).toFixed(1)}s`;
+  const minutes = Math.floor(ms / 60_000);
+  const seconds = Math.round((ms % 60_000) / 1000);
+  return `${minutes}m ${seconds}s`;
+}

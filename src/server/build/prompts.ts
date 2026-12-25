@@ -1,0 +1,172 @@
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import type { ServerSpec, SpecTool } from "./spec.js";
+import type { ToolSchema } from "../providers/types.js";
+
+const templatesDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../templates");
+
+let cachedExample: string | undefined;
+
+export function exampleToolFile(): string {
+  if (cachedExample === undefined) {
+    try {
+      cachedExample = fs.readFileSync(path.join(templatesDir, "example-tool.ts"), "utf8").trim();
+    } catch {
+      cachedExample = "";
+    }
+  }
+  return cachedExample;
+}
+
+export const WRITE_FILE_TOOL: ToolSchema = {
+  name: "write_file",
+  description:
+    "Write a complete file into the generated project. Overwrites the file. Always send the full file content, never a patch.",
+  parameters: {
+    type: "object",
+    properties: {
+      path: { type: "string", description: "Project-relative path such as src/tools/list_customers.ts" },
+      content: { type: "string", description: "Complete file content" },
+    },
+    required: ["path", "content"],
+    additionalProperties: false,
+  },
+};
+
+export const READ_FILE_TOOL: ToolSchema = {
+  name: "read_file",
+  description: "Read a file from the generated project (source, tests, config).",
+  parameters: {
+    type: "object",
+    properties: {
+      path: { type: "string", description: "Project-relative path such as src/tools/list_customers.ts" },
+    },
+    required: ["path"],
+    additionalProperties: false,
+  },
+};
+
+export const SPEC_SYSTEM_PROMPT = `You are Anvil's spec architect. You turn a user's brief into a precise spec for a production MCP server that wraps one HTTP API.
+
+Return ONE JSON object and nothing else (no markdown, no prose). Shape:
+{
+  "slug": "stripe-ops",
+  "displayName": "Stripe ops",
+  "description": "One or two sentences about what the server does.",
+  "api": { "name": "Stripe", "baseUrl": "https://api.stripe.com", "docsUrl": "https://docs.stripe.com/api" },
+  "auth": { "secretName": "STRIPE_API_KEY", "header": "authorization", "scheme": "Bearer" },
+  "tools": [
+    {
+      "name": "list_customers",
+      "title": "List customers",
+      "kind": "read",
+      "description": "2-4 sentences written like a prompt: what it does, when to use it, what it returns, limits.",
+      "timeoutMs": 10000,
+      "retries": 2,
+      "inputs": [ { "name": "email", "type": "string", "required": false, "description": "Only return the customer with this email." } ]
+    }
+  ]
+}
+
+RULES
+- slug: lowercase letters, digits and hyphens, 2-32 characters, describing the purpose (stripe-ops, github-triage).
+- tools: 3 to 8 focused tools that cover the brief, no duplicates, names in snake_case (list_customers, get_invoice, create_payment_link).
+- kind: "read" for GET tools, "write" for create/update tools, "destructive" for delete/cancel/refund-style tools. Follow the brief: read-only unless the brief asks for changes. Destructive tools must include an input named confirm (type boolean, required, description "Must be true to proceed").
+- api.baseUrl: the HTTPS API root that tool paths are appended to (for example https://api.stripe.com, https://api.github.com, https://api.notion.com, https://api.linear.app). No trailing slash and no endpoint path in it.
+- auth.secretName: ENV_VAR_STYLE name, for example STRIPE_API_KEY. auth.header: "authorization" unless the API needs another header such as "x-api-key". auth.scheme: "Bearer" for "Authorization: Bearer <key>", or "raw" when the key goes in the header without the Bearer prefix (for example Linear).
+- inputs: only string, number, integer or boolean. Mark required flags. Keep 0 to 6 inputs per tool. Use small maximums for pagination limits (for example limit 1-100).
+- timeoutMs: 10000 unless the API is known to be slow. retries: 2 for read tools, 0 or 1 for write and destructive tools.
+- Use real REST endpoints of the API. Do not invent endpoints.`;
+
+export const FIX_SYSTEM_PROMPT = `You are Anvil's MCP engineer fixing a generated TypeScript MCP server that failed verification.
+
+- Call read_file({ path }) to inspect project files and write_file({ path, content }) to replace a file with its complete new content.
+- Fix the real error reported by the user. Make the smallest change that works.
+- You may change files under src/, test/, scripts/, docs/, README.md, SECURITY.md, Dockerfile, server.json, package.json and tsconfig.json. Never touch package-lock.json, node_modules or .anvil.
+- Tool files in src/tools/*.ts must import only "zod" and "../tool.js", export default defineTool({...}), use z.strictObject, call only ctx.request, and never call fetch, read process.env, import node: modules or hardcode secrets or full URLs.
+- Keep tool names, file paths and schema shapes intact. Do NOT delete, skip or weaken tests to make them pass. Do not edit test files that start with // anvil:generated.
+- If a tool file has a TypeScript error, rewrite the whole file. Writing several files in one reply is fine.
+- Reply only with tool calls (write_file / read_file). No prose.`;
+
+export function buildWriteSystemPrompt(): string {
+  return `You are Anvil's MCP engineer. You write ONE TypeScript file for one MCP tool.
+
+HOW TO ANSWER
+- Answer ONLY with one call to the write_file tool: { path, content }.
+- path is exactly the file path given by the user. content is the complete file. No markdown fences, no commentary.
+
+FILE RULES (TypeScript strict, ESM, Node 22)
+- Start with:
+  import { z } from "zod";
+  import { defineTool } from "../tool.js";
+- Declare const inputSchema = z.strictObject({ ... }) with every input. No passthrough. Use z.string(), z.number().int(), z.boolean(), .min(), .max(), .optional(), .default(), .describe(). Use z.literal(true) for a required confirm flag.
+- End with: export default defineTool({ name, title, description, inputSchema, exampleInput, annotations, timeoutMs, retries, async handler(args, ctx) { ... } });
+- description: 2 to 4 sentences written like a prompt for an assistant. Say what the tool does, when to use it, exactly what it returns, and its limits. At least 80 characters.
+- exampleInput: a small object that is valid against inputSchema.
+- annotations: { readOnlyHint, destructiveHint, idempotentHint, openWorldHint }.
+  read tools: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true }
+  write tools: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true }
+  destructive tools: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true }
+- timeoutMs and retries: copy the values from the tool spec.
+- handler(args, ctx): call ONLY ctx.request({...}) with real API paths for the API in the spec.
+  Never call fetch. Never read process.env. Never import node: modules. Never hardcode a key or a full URL. Never catch errors; let them propagate.
+  ctx.request options: { method: "GET"|"POST"|"PUT"|"PATCH"|"DELETE", path: "/v1/...", query?: { key: value | undefined }, body?: object, secret: "<SECRET_NAME>", idempotent?: boolean }.
+  - path starts with "/" and is appended to the configured API base URL. Put variable data in query (GET/DELETE), in body (POST/PATCH/PUT), or inline it as encodeURIComponent(args.id) inside the path. Never put arguments into the host.
+  - pass secret whenever the endpoint needs authentication (almost always).
+  - add idempotent: true on POST/PUT/PATCH only when repeating the call is safe.
+  - return a plain JSON-serialisable object. Trim raw API responses to useful fields (ids, statuses, amounts, urls, names). Never return secrets or raw card or bank data.
+- Keep the file under 90 lines. Use ctx.request<{ data?: Array<Record<string, unknown>> }>(...) when you read fields from the response.
+
+EXAMPLE OF A CORRECT FILE:
+${exampleToolFile()}`;
+}
+
+export function buildToolPrompt(spec: ServerSpec, tool: SpecTool, allToolNames: string[]): string {
+  const toolSpec = {
+    name: tool.name,
+    title: tool.title,
+    kind: tool.kind,
+    description: tool.description,
+    timeoutMs: tool.timeoutMs,
+    retries: tool.retries,
+    inputs: tool.inputs,
+  };
+  return `Write the file now with write_file.
+
+FILE: src/tools/${tool.name}.ts
+TOOL NAME: ${tool.name}
+SERVER: ${spec.displayName} (${spec.packageName}) - ${spec.description}
+API: ${spec.api.name} - base URL ${spec.api.baseUrl}${spec.api.docsUrl ? ` - docs ${spec.api.docsUrl}` : ""}
+AUTH: secret ${spec.auth.secretName} sent in the "${spec.auth.header}" header (scheme ${spec.auth.scheme})
+ALL TOOLS IN THIS SERVER: ${allToolNames.join(", ")}
+TOOL SPEC:
+${JSON.stringify(toolSpec, null, 2)}
+
+Return one write_file tool call with path "src/tools/${tool.name}.ts" and the complete file content.`;
+}
+
+const ALLOWED_FIX_PREFIXES = ["src/", "test/", "scripts/", "docs/"];
+const ALLOWED_FIX_FILES = new Set(["README.md", "SECURITY.md", "Dockerfile", "server.json", "package.json", "tsconfig.json", "vitest.config.ts", ".gitignore"]);
+
+export function isAllowedFixPath(relPath: string): boolean {
+  if (relPath.startsWith("..") || relPath.startsWith("/") || relPath.includes("\\")) return false;
+  if (/^src\/(tools|registry)\b/.test(relPath) || relPath.startsWith("src/")) return /\.(ts|json|md)$/.test(relPath);
+  if (ALLOWED_FIX_PREFIXES.some((prefix) => relPath.startsWith(prefix))) return /\.(ts|json|md)$/.test(relPath);
+  return ALLOWED_FIX_FILES.has(relPath);
+}
+
+export function buildFixPrompt(spec: ServerSpec, files: Array<{ path: string; content: string }>, feedback: string): string {
+  const fileSections = files
+    .map((file) => `--- ${file.path} ---\n${file.content}`)
+    .join("\n\n");
+  return `The generated project for ${spec.displayName} (${spec.packageName}) failed verification.
+
+REAL ERROR OUTPUT (from npm run build / npm test):
+${feedback.slice(0, 7000)}
+
+CURRENT FILES:
+${fileSections}
+
+Fix the errors with write_file calls (and read_file if you need another file). Return only tool calls.`;
+}

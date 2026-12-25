@@ -1,0 +1,381 @@
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import type { IncomingMessage, ServerResponse } from "node:http";
+import { STEP_DEFS, buildManager } from "./build/pipeline.js";
+import { runProjectTests } from "./build/verify.js";
+import { callMcpTool, listMcpTools } from "./mcp.js";
+import { clearProviderKey, listProviderModels, publicConfig, saveModelConfig, testProviderConnection } from "./model-config.js";
+import { anvilHome, serversDir } from "./paths.js";
+import { getServer, listServers, resolveProjectDir, updateServerAfterTest } from "./projects.js";
+import { PROVIDER_DEFS } from "./providers/index.js";
+import type { ProviderId } from "./providers/types.js";
+import { buildConnect, buildZip, dockerAvailable, dockerBuildImage, npmPack, releaseChecks } from "./ship.js";
+
+const webDist = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../web/dist");
+
+const MIME: Record<string, string> = {
+  ".html": "text/html; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".svg": "image/svg+xml",
+  ".json": "application/json; charset=utf-8",
+  ".png": "image/png",
+  ".ico": "image/x-icon",
+  ".woff2": "font/woff2",
+  ".map": "application/json",
+};
+
+export function sendJson(res: ServerResponse, status: number, body: unknown): void {
+  const payload = JSON.stringify(body);
+  res.writeHead(status, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
+  res.end(payload);
+}
+
+async function readJsonBody(req: IncomingMessage, limit = 1_000_000): Promise<Record<string, unknown>> {
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const chunk of req) {
+    const buffer = typeof chunk === "string" ? Buffer.from(chunk) : (chunk as Buffer);
+    size += buffer.length;
+    if (size > limit) throw new HttpError(413, "Request body is too large.");
+    chunks.push(buffer);
+  }
+  const raw = Buffer.concat(chunks).toString("utf8").trim();
+  if (!raw) return {};
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("not an object");
+    return parsed as Record<string, unknown>;
+  } catch {
+    throw new HttpError(400, "Request body must be a JSON object.");
+  }
+}
+
+class HttpError extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+function str(value: unknown, name: string): string {
+  if (typeof value !== "string") throw new HttpError(400, `${name} must be a string.`);
+  return value;
+}
+
+function providerIdOf(value: unknown): ProviderId {
+  const id = typeof value === "string" ? value : "";
+  if (!PROVIDER_DEFS.some((def) => def.id === id)) throw new HttpError(400, "Unknown provider.");
+  return id as ProviderId;
+}
+
+function handleBuildEvents(req: IncomingMessage, res: ServerResponse, buildId: string): void {
+  const view = buildManager.get(buildId);
+  if (!view) {
+    sendJson(res, 404, { error: "Build not found." });
+    return;
+  }
+  res.writeHead(200, {
+    "content-type": "text/event-stream; charset=utf-8",
+    "cache-control": "no-cache, no-transform",
+    connection: "keep-alive",
+    "x-accel-buffering": "no",
+  });
+  res.write(": connected\n\n");
+  for (const event of buildManager.history(buildId)) res.write(`data: ${JSON.stringify(event)}\n\n`);
+  const unsubscribe = buildManager.subscribe(buildId, (event) => {
+    res.write(`data: ${JSON.stringify(event)}\n\n`);
+  });
+  const heartbeat = setInterval(() => res.write(": ping\n\n"), 15_000);
+  req.on("close", () => {
+    clearInterval(heartbeat);
+    unsubscribe();
+  });
+}
+
+async function handleApi(req: IncomingMessage, res: ServerResponse, url: URL): Promise<void> {
+  const method = req.method ?? "GET";
+  const pathname = url.pathname;
+
+  if (method === "GET" && pathname === "/api/health") {
+    sendJson(res, 200, { ok: true });
+    return;
+  }
+
+  if (method === "GET" && pathname === "/api/state") {
+    sendJson(res, 200, {
+      config: publicConfig(),
+      servers: listServers(),
+      anvilHome: anvilHome(),
+      serversDir: serversDir(),
+      steps: STEP_DEFS,
+    });
+    return;
+  }
+
+  if (method === "GET" && pathname === "/api/config") {
+    sendJson(res, 200, publicConfig());
+    return;
+  }
+
+  if (method === "POST" && pathname === "/api/config") {
+    const body = await readJsonBody(req);
+    const config = saveModelConfig({
+      provider: providerIdOf(body.provider),
+      baseUrl: typeof body.baseUrl === "string" ? body.baseUrl : undefined,
+      model: str(body.model, "model"),
+      apiKey: typeof body.apiKey === "string" ? body.apiKey : undefined,
+    });
+    sendJson(res, 200, config);
+    return;
+  }
+
+  const keyMatch = pathname.match(/^\/api\/config\/([a-z-]+)\/key$/);
+  if (method === "DELETE" && keyMatch) {
+    sendJson(res, 200, clearProviderKey(providerIdOf(keyMatch[1])));
+    return;
+  }
+
+  if (method === "POST" && pathname === "/api/provider/test") {
+    const body = await readJsonBody(req);
+    const result = await testProviderConnection({
+      provider: providerIdOf(body.provider),
+      baseUrl: typeof body.baseUrl === "string" ? body.baseUrl : undefined,
+      model: str(body.model, "model"),
+      apiKey: typeof body.apiKey === "string" ? body.apiKey : undefined,
+    });
+    sendJson(res, 200, result);
+    return;
+  }
+
+  if (method === "GET" && pathname === "/api/provider/models") {
+    const result = await listProviderModels({
+      provider: providerIdOf(url.searchParams.get("provider")),
+      baseUrl: url.searchParams.get("baseUrl") ?? undefined,
+    });
+    sendJson(res, 200, result);
+    return;
+  }
+
+  if (method === "POST" && pathname === "/api/build") {
+    const body = await readJsonBody(req);
+    const brief = str(body.brief, "brief");
+    if (brief.trim().length < 10) throw new HttpError(400, "Describe what the server should do first. Use at least 10 characters.");
+    if (brief.length > 8000) throw new HttpError(400, "The brief is too long. Keep it under 8000 characters.");
+    const options = body.options && typeof body.options === "object" ? (body.options as { securityReview?: boolean }) : {};
+    const started = buildManager.start({ brief, options });
+    sendJson(res, 200, started);
+    return;
+  }
+
+  const buildEvents = pathname.match(/^\/api\/builds\/([0-9a-f-]+)\/events$/);
+  if (method === "GET" && buildEvents) {
+    handleBuildEvents(req, res, buildEvents[1]);
+    return;
+  }
+
+  const buildMatch = pathname.match(/^\/api\/builds\/([0-9a-f-]+)$/);
+  if (method === "GET" && buildMatch) {
+    const view = buildManager.get(buildMatch[1]);
+    if (!view) throw new HttpError(404, "Build not found.");
+    sendJson(res, 200, view);
+    return;
+  }
+
+  if (method === "GET" && pathname === "/api/servers") {
+    sendJson(res, 200, { servers: listServers(), serversDir: serversDir() });
+    return;
+  }
+
+  const serverMatch = pathname.match(/^\/api\/servers\/([a-z0-9][a-z0-9-]{1,47})(?:\/([a-z-]+))?(?:\/(.+))?$/);
+  if (!serverMatch) {
+    sendJson(res, 404, { error: "Not found." });
+    return;
+  }
+  const slug = serverMatch[1];
+  const action = serverMatch[2] ?? "";
+  const extra = serverMatch[3] ?? "";
+
+  if (method === "GET" && action === "") {
+    const { dir, meta } = getServer(slug);
+    sendJson(res, 200, { meta, dir });
+    return;
+  }
+
+  if (method === "GET" && action === "tools") {
+    const dir = resolveProjectDir(slug);
+    try {
+      const tools = await listMcpTools(dir);
+      sendJson(res, 200, { tools, source: "mcp", error: null });
+    } catch (error) {
+      sendJson(res, 200, { tools: [], source: "mcp", error: error instanceof Error ? error.message : String(error) });
+    }
+    return;
+  }
+
+  if (method === "POST" && action === "inspect") {
+    const dir = resolveProjectDir(slug);
+    const body = await readJsonBody(req, 200_000);
+    const name = str(body.tool, "tool");
+    let args: unknown = body.arguments ?? {};
+    if (typeof args === "string") {
+      try {
+        args = args.trim().length > 0 ? JSON.parse(args) : {};
+      } catch (error) {
+        throw new HttpError(400, `Arguments are not valid JSON: ${error instanceof Error ? error.message : "parse error"}`);
+      }
+    }
+    try {
+      const outcome = await callMcpTool(dir, name, args);
+      sendJson(res, 200, { ...outcome, calledAt: new Date().toISOString() });
+    } catch (error) {
+      sendJson(res, 200, {
+        ok: false,
+        isError: true,
+        text: error instanceof Error ? error.message : String(error),
+        json: undefined,
+        durationMs: 0,
+        calledAt: new Date().toISOString(),
+      });
+    }
+    return;
+  }
+
+  if (method === "POST" && action === "tests") {
+    const { dir } = getServer(slug);
+    if (!fs.existsSync(path.join(dir, "node_modules"))) throw new HttpError(400, "Dependencies are not installed for this server. Rebuild it first.");
+    const { result, tests } = await runProjectTests(dir);
+    const ranAt = new Date().toISOString();
+    if (!tests) throw new HttpError(500, `The test runner did not produce results (exit ${result.code}): ${result.output.slice(-600)}`);
+    const meta = updateServerAfterTest(slug, tests, ranAt);
+    sendJson(res, 200, { tests, ranAt, exitCode: result.code, meta });
+    return;
+  }
+
+  if (method === "GET" && action === "package") {
+    const { dir, meta } = getServer(slug);
+    const report = await releaseChecks(meta, dir);
+    const connect = buildConnect(slug, meta, dir);
+    const docker = await dockerAvailable(dir);
+    sendJson(res, 200, {
+      connect,
+      checks: report.checks,
+      tools: report.tools,
+      npmTarball: (() => {
+        try {
+          return fs.readdirSync(path.join(dir, "export")).find((name) => name.endsWith(".tgz")) ?? null;
+        } catch {
+          return null;
+        }
+      })(),
+      dockerAvailable: docker,
+    });
+    return;
+  }
+
+  if (method === "GET" && action === "export") {
+    const { dir } = getServer(slug);
+    const zip = buildZip(slug, dir);
+    res.writeHead(200, {
+      "content-type": "application/zip",
+      "content-disposition": `attachment; filename="${zip.fileName}"`,
+      "content-length": String(zip.data.length),
+      "cache-control": "no-store",
+    });
+    res.end(Buffer.from(zip.data));
+    return;
+  }
+
+  if (method === "POST" && action === "pack") {
+    const { dir, meta } = getServer(slug);
+    const body = await readJsonBody(req);
+    const kind = str(body.kind, "kind");
+    if (kind === "zip") {
+      const zip = buildZip(slug, dir);
+      sendJson(res, 200, { kind, fileName: zip.fileName, fileCount: zip.fileCount, bytes: zip.data.length, downloadUrl: `/api/servers/${slug}/export` });
+      return;
+    }
+    if (kind === "npm") {
+      const packed = await npmPack(slug, dir);
+      sendJson(res, 200, { kind, fileName: packed.fileName, downloadUrl: `/api/servers/${slug}/artifacts/${encodeURIComponent(packed.fileName)}` });
+      return;
+    }
+    if (kind === "docker") {
+      const built = await dockerBuildImage(slug, dir);
+      sendJson(res, 200, { kind, image: built.image, output: built.output, meta: meta.slug });
+      return;
+    }
+    throw new HttpError(400, "kind must be npm, zip or docker.");
+  }
+
+  if (method === "GET" && action === "artifacts") {
+    const dir = resolveProjectDir(slug);
+    const fileName = decodeURIComponent(extra);
+    if (!/^[A-Za-z0-9._-]+\.tgz$/.test(fileName)) throw new HttpError(400, "Invalid artifact name.");
+    const file = path.join(dir, "export", fileName);
+    if (!fs.existsSync(file)) throw new HttpError(404, "Artifact not found. Build the tarball first.");
+    res.writeHead(200, {
+      "content-type": "application/gzip",
+      "content-disposition": `attachment; filename="${fileName}"`,
+      "content-length": String(fs.statSync(file).size),
+      "cache-control": "no-store",
+    });
+    fs.createReadStream(file).pipe(res);
+    return;
+  }
+
+  sendJson(res, 404, { error: "Not found." });
+}
+
+function serveStatic(req: IncomingMessage, res: ServerResponse, url: URL): void {
+  if (req.method !== "GET" && req.method !== "HEAD") {
+    sendJson(res, 405, { error: "Method not allowed." });
+    return;
+  }
+  let rel: string;
+  try {
+    rel = decodeURIComponent(url.pathname);
+  } catch {
+    sendJson(res, 400, { error: "Bad path." });
+    return;
+  }
+  if (rel === "/") rel = "/index.html";
+  const normalized = path.normalize(path.join(webDist, rel));
+  let target = normalized;
+  if (!normalized.startsWith(webDist) || !fs.existsSync(target) || fs.statSync(target).isDirectory()) {
+    target = path.join(webDist, "index.html");
+  }
+  if (!fs.existsSync(target)) {
+    res.writeHead(404, { "content-type": "text/plain; charset=utf-8" });
+    res.end("The Anvil UI is not built yet. Run: npm run build:web");
+    return;
+  }
+  const ext = path.extname(target).toLowerCase();
+  res.writeHead(200, {
+    "content-type": MIME[ext] ?? "application/octet-stream",
+    "cache-control": ext === ".html" ? "no-cache" : "public, max-age=3600",
+  });
+  if (req.method === "HEAD") res.end();
+  else fs.createReadStream(target).pipe(res);
+}
+
+/** Single entry for every HTTP request: /api/* goes to the JSON API, everything else is the static UI. */
+export async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise<void> {
+  const url = new URL(req.url ?? "/", "http://localhost");
+  if (!url.pathname.startsWith("/api/")) {
+    serveStatic(req, res, url);
+    return;
+  }
+  try {
+    await handleApi(req, res, url);
+  } catch (error) {
+    const notFound = error instanceof Error && /^Server (not found|metadata)/.test(error.message);
+    const status = error instanceof HttpError ? error.status : notFound ? 404 : 500;
+    const message = error instanceof Error ? error.message : "Unexpected server error.";
+    if (!res.headersSent) sendJson(res, status, { error: message });
+    else res.end();
+  }
+}

@@ -1,0 +1,10 @@
+node_modules
+dist
+export
+test
+.git
+.anvil
+*.tgz
+*.log
+.env
+.env.*

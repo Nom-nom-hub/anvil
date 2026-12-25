@@ -1,2 +1,142 @@
-# anvil
-Anvil: a local, Windows-first tool that builds verified MCP servers with your own model API (Ollama local/cloud, Anthropic, OpenAI, OpenRouter).
+# Anvil
+
+Anvil is a local, Windows-first desktop-style app that builds production-grade MCP servers with your own model API.
+You describe the server you want, connect a model (Ollama local, Ollama Cloud, Anthropic, OpenAI or OpenRouter), and press **Build**.
+Anvil runs a model loop that writes a real TypeScript project into your Anvil folder, installs it, builds it, runs its tests, inspects it over MCP, and packages it.
+
+No account, no cloud of ours. Keys and projects stay on your machine.
+
+## What it does
+
+- **New server** — describe the server in plain words (for example Stripe payments ops). Anvil writes a spec, one focused tool per file, strict zod schemas, typed errors, timeouts, retries with backoff, and rate-limit handling.
+- **Build pipeline** — spec → implementation → tests → security review → docs/packaging, driven by real build events. If the generated project does not build or its tests fail, the real error goes back to the model and the build retries (up to 3 attempts). Pass/fail counts are real.
+- **Servers** — lists servers that really exist under `~/Anvil/servers/<slug>` with status, tool count, test result and last build time. Open one to continue.
+- **Tools** — tools read from the built server with a live MCP `tools/list`: real JSON schemas, annotations (read-only / destructive) and descriptions.
+- **Inspector & tests** — runs a real MCP `tools/call` against the built server (stdio) and shows the real result or typed error, plus the real test suite results. You can re-run the test suite.
+- **Package** — real connect snippets for Claude Desktop, Cursor and VS Code, release checks computed from disk and a live `tools/list`, a zip export of the built project, an `npm pack` tarball, and a Docker build when Docker is on PATH.
+- **Model API** — Ollama local at `http://127.0.0.1:11434` (no key, models detected from `/api/tags`), Ollama Cloud at `https://ollama.com/v1` with an API key, and Anthropic, OpenAI and OpenRouter behind the same provider interface. **Test connection** makes one real minimal call and reports ok/fail.
+
+## Requirements
+
+- Node.js 20.11 or newer (Windows, Linux or macOS)
+- A model: Ollama running locally, or an API key for Ollama Cloud, Anthropic, OpenAI or OpenRouter
+- Optional: Docker, if you want Anvil to build the generated image
+
+## Quick start
+
+```powershell
+# Windows PowerShell
+npm install
+npm run dev
+```
+
+```bash
+# Linux / macOS
+npm install
+npm run dev
+```
+
+Open <http://127.0.0.1:3000>.
+
+`npm run dev` builds the React UI into `web/dist` and starts the backend that serves it.
+The backend binds `127.0.0.1` by default. Use `HOST=0.0.0.0` to listen on other interfaces.
+
+Production-style start:
+
+```bash
+npm run build
+npm start
+```
+
+## Connect a model
+
+1. Open **Model API**.
+2. Pick a provider:
+   - **Ollama local** — start Ollama on your PC first (`ollama serve`). Anvil lists your installed models from `/api/tags`. No key is needed.
+   - **Ollama Cloud** — paste an API key from ollama.com. Anvil lists models from `https://ollama.com/v1/models`, or you can type one.
+   - **Anthropic / OpenAI / OpenRouter** — base URL, key and model.
+3. Press **Test connection** (or **Save & use**, which saves and then makes the same real minimal call).
+4. The sidebar chip shows the active provider and model.
+
+Keys are stored with `@napi-rs/keyring` (Windows Credential Manager on Windows, Keychain on macOS, Secret Service on Linux).
+When no keychain is reachable (for example a headless Linux machine), Anvil falls back to `~/Anvil/secrets.json` with owner-only permissions.
+Keys are never written to `config.json`, never logged, and never written into generated projects.
+The key is sent only to the provider you picked.
+
+## Build a server
+
+1. Open **New server**, describe the server, and press **Build production server**.
+2. Watch the real pipeline steps, build log and metrics.
+3. When it finishes, open **Servers**, **Tools**, **Inspector & tests** and **Package**.
+
+Where things are written (override the root with `ANVIL_HOME`):
+
+| Path | Contents |
+| --- | --- |
+| `~/Anvil/config.json` | Selected provider, base URL, model and last test result (no keys) |
+| `~/Anvil/secrets.json` | Fallback key storage when no OS keychain is available (mode 0600) |
+| `~/Anvil/servers/<slug>/` | The generated MCP server project |
+
+### The generated project
+
+- TypeScript with the official `@modelcontextprotocol/sdk`, stdio (default) and stateless streamable HTTP (`--http`)
+- One focused tool per file under `src/tools/`, strict zod input schemas, prompt-style descriptions, read-only / destructive annotations
+- Typed errors, timeouts, retries with backoff, rate-limit handling
+- Secrets read from the OS keychain or environment (`npm run set-secret -- <NAME>` stores one in the keychain; `npm run secrets` lists which are set)
+- Outputs scrubbed, so secrets never reach the model
+- Tests: contract, snapshot, error handling and security (injection, SSRF, redaction)
+- `README.md`, `SECURITY.md`, `docs/tools.md` (rendered from the live `tools/list`), `server.json`, `Dockerfile`, `package.json`, lockfile, `dist/`
+
+Run the generated server yourself:
+
+```bash
+cd ~/Anvil/servers/<slug>
+npm install
+npm test
+npm run build
+node dist/server.js          # stdio
+npm run start:http           # http://127.0.0.1:8787/mcp
+```
+
+## Tests and CI
+
+```bash
+npm run typecheck
+npm test
+```
+
+The test suite has no real external model calls and is deterministic:
+
+- Unit and API tests for config, secret storage, the build pipeline and the HTTP API
+- Ollama local and Ollama Cloud client tests against a local stub HTTP server that mimics `/api/tags`, `/api/models` and OpenAI-compatible streaming chat with tool calls
+- Anthropic streaming and tool-use tests against the same stub
+- A full end-to-end build test that runs the real pipeline, `npm install`, `tsc`, the generated test suite, a real MCP inspector call against a local mock API, release checks, zip export and the fix-and-retry loop. This test needs network access for `npm install` in the generated project.
+
+GitHub Actions (`.github/workflows/ci.yml`) runs typecheck, build and tests on `ubuntu-latest` and `windows-latest`.
+
+### Stub Ollama (development only)
+
+`npm run stub:ollama` starts a small scripted stand-in for Ollama on port 11434 so the UI can be tried without a model.
+It is a **scripted test provider, not a real model**: it returns fixed tool files for the demo brief and replies `ok` to the connection test.
+Use real Ollama or a real API key for actual builds.
+
+## Desktop shell
+
+The backend exports `startAnvilServer()` from `src/server/index.ts` and the UI is a static bundle in `web/dist`.
+A Tauri 2 Windows shell can start the backend as a sidecar and load the local URL. The window controls in the title bar are decorative for now and are meant to become Tauri window controls.
+
+## Project layout
+
+```
+src/server/        backend: providers, build pipeline, MCP client, secrets, HTTP API
+src/server/providers/  Ollama local/cloud + Anthropic/OpenAI/OpenRouter, one provider interface
+src/server/build/  spec, prompts, agent loop, scaffold, verify, security scan, docs, pipeline
+templates/         files scaffolded into every generated MCP server
+web/               React 19 + Vite UI (built to web/dist)
+scripts/           stub-ollama.ts (dev only)
+test/              vitest tests, stub LLM server and scripted builder
+```
+
+## License
+
+MIT. See [LICENSE](LICENSE).
