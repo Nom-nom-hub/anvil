@@ -18,7 +18,7 @@
   <aside class="rail" aria-label="Anvil">
     <a class="brand" href="#top">
       <span class="brand-name">Anvil</span>
-      <span class="brand-ver">v0.2.1</span>
+      <span class="brand-ver">Latest release</span>
     </a>
     <nav class="nav" aria-label="Sections">
       <div class="nav-h">BUILD</div>
@@ -59,12 +59,12 @@
   <main id="main">
     <div class="topbar">
       <span class="tb-title"><b>Anvil</b> <span class="tb-sep">/</span> MCP server builder</span>
-      <span class="pill ok tb-pill"><i aria-hidden="true"></i>New in v0.2.1</span>
+      <span class="pill ok tb-pill"><i aria-hidden="true"></i>Latest release</span>
       <span class="sp"></span>
       <a class="btn ghost sm tb-gh" href="https://github.com/Nom-nom-hub/anvil" target="_blank" rel="noopener">GitHub
         <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 17L17 7M9 7h8v8"/></svg>
       </a>
-      <a class="btn pri sm" href="https://github.com/Nom-nom-hub/anvil/releases/latest/download/anvil-windows.zip">
+      <a class="btn pri sm" href="https://github.com/Nom-nom-hub/anvil/releases/latest/download/Anvil-Setup.exe">
         <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v12M7 11l5 5 5-5M5 20h14"/></svg>
         Download
       </a>
@@ -78,7 +78,7 @@
           <h1>Plain words in.<br><span class="acc">Tested</span> MCP server out.</h1>
           <p class="lede">Anvil builds MCP servers from a plain-words brief. You describe the server you want, your model writes it, and Anvil runs and checks it &mdash; with up to 3 fix attempts when something fails.</p>
           <div class="actions">
-            <a class="btn pri lg" href="https://github.com/Nom-nom-hub/anvil/releases/latest/download/anvil-windows.zip">
+            <a class="btn pri lg" href="https://github.com/Nom-nom-hub/anvil/releases/latest/download/Anvil-Setup.exe">
               <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v12M7 11l5 5 5-5M5 20h14"/></svg>
               Download for Windows
             </a>
@@ -87,7 +87,7 @@
               Source on GitHub
             </a>
           </div>
-          <p class="fineprint">anvil-windows.zip &middot; latest release on GitHub &middot; Windows 10 / 11 x64</p>
+          <p class="fineprint">Anvil-Setup.exe &middot; latest release on GitHub &middot; Windows 10 / 11 x64</p>
         </div>
 
         <figure class="hero-shot" data-reveal>
@@ -129,7 +129,7 @@
                   <span class="pipe-mark" aria-hidden="true">&#10003;</span>
                   <div>
                     <div class="pipe-t">Brief in</div>
-                    <p class="pipe-d">Describe the server in plain words: what it connects to, which tools it needs, how it authenticates. Any length &mdash; v0.2.1 removed the 8000-character cap.</p>
+                    <p class="pipe-d">Describe the server in plain words: what it connects to, which tools it needs, how it authenticates. Any length &mdash; the 8000-character cap is gone.</p>
                   </div>
                   <span class="pipe-tag">any length</span>
                 </div>
@@ -216,7 +216,7 @@ npm run start:http           <span class="c"># http://127.0.0.1:8787/mcp</span><
           </div>
           <div>
             <h2>A live feed, not a spinner.</h2>
-            <p class="sec-lede">New in v0.2.1. The build log reads like a coding agent at work. While a build runs, Anvil streams what the model is doing, what it wrote, and what the checks returned.</p>
+            <p class="sec-lede">New in the latest release. The build log reads like a coding agent at work. While a build runs, Anvil streams what the model is doing, what it wrote, and what the checks returned.</p>
           </div>
         </header>
 
@@ -373,7 +373,7 @@ npm run start:http           <span class="c"># http://127.0.0.1:8787/mcp</span><
           </div>
           <div>
             <h2>Get Anvil on Windows.</h2>
-            <p class="sec-lede">One zip from the latest GitHub release. The installer is the short path; a portable copy is in the same zip.</p>
+            <p class="sec-lede">One click from the latest GitHub release. <code class="inline">Anvil-Setup.exe</code> is the installer; the MSI, the versioned installer and the portable zip are on the releases page.</p>
           </div>
         </header>
 
@@ -382,33 +382,40 @@ npm run start:http           <span class="c"># http://127.0.0.1:8787/mcp</span><
             <div class="card-h">
               <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v12M7 11l5 5 5-5M5 20h14"/></svg>
               Install and run
-              <span class="sub">from anvil-windows.zip</span>
+              <span class="sub">Anvil-Setup.exe</span>
             </div>
             <div class="card-b flush">
               <div class="steps">
                 <div class="step-row">
                   <span class="step-n" aria-hidden="true">1</span>
                   <div class="step-t">
-                    <b>Download and unzip <code class="inline">anvil-windows.zip</code>.</b>
-                    <p>Grab it from the latest release. The zip holds the installer, the MSI, a portable folder and this same guide as <code class="inline">README.md</code>.</p>
+                    <b>Download <code class="inline">Anvil-Setup.exe</code>.</b>
+                    <p>One click. This file name is stable, so the button always gets the newest installer from the latest GitHub release.</p>
                   </div>
                 </div>
                 <div class="step-row">
                   <span class="step-n" aria-hidden="true">2</span>
                   <div class="step-t">
-                    <b>Run <code class="inline">Anvil_0.x.x_x64-setup.exe</code>.</b>
-                    <p>The NSIS installer is for Windows 10 and 11 (x64). It installs for the current user and adds a Start menu entry. For managed installs use <code class="inline">Anvil_0.x.x_x64_en-US.msi</code>. To go portable, keep <code class="inline">server\</code> next to <code class="inline">portable\Anvil.exe</code> and run it.</p>
+                    <b>Run <code class="inline">Anvil-Setup.exe</code>.</b>
+                    <p>The installer is for Windows 10 and 11 (x64). It installs for the current user, adds a Start menu entry and opens Anvil when setup finishes.</p>
                   </div>
                 </div>
                 <div class="step-row">
                   <span class="step-n" aria-hidden="true">3</span>
                   <div class="step-t">
-                    <b>Open Anvil and connect a model.</b>
-                    <p>The window starts its own local backend. Go to Model API: for Ollama local, run <code class="inline">ollama serve</code> first and press Test connection. For the others, paste a key. Then press Save &amp; use.</p>
+                    <b>Allow it once if SmartScreen asks.</b>
+                    <p>The build is unsigned, so Windows may show &ldquo;Windows protected your PC&rdquo;. Choose <b>More info</b>, then <b>Run anyway</b>.</p>
                   </div>
                 </div>
                 <div class="step-row">
                   <span class="step-n" aria-hidden="true">4</span>
+                  <div class="step-t">
+                    <b>Connect a model in Model API.</b>
+                    <p>Anvil keeps its settings and servers in <code class="inline">%USERPROFILE%\Anvil</code>; the window starts its own local backend. For Ollama local, run <code class="inline">ollama serve</code> first and press Test connection. For the others, paste a key. Then press Save &amp; use.</p>
+                  </div>
+                </div>
+                <div class="step-row">
+                  <span class="step-n" aria-hidden="true">5</span>
                   <div class="step-t">
                     <b>Describe a server and press Build production server.</b>
                     <p>Watch the live feed while the model writes and Anvil checks it. When it finishes, open the server under Servers, Tools, Inspector &amp; tests, and Package.</p>
@@ -418,7 +425,7 @@ npm run start:http           <span class="c"># http://127.0.0.1:8787/mcp</span><
                   <span class="step-n" aria-hidden="true">&#8635;</span>
                   <div class="step-t">
                     <b>Done with a server? Delete it with a confirm step.</b>
-                    <p>New in v0.2.1: open Servers, press Delete on a row, and confirm. Anvil removes only that server&rsquo;s folder from your Anvil data folder.</p>
+                    <p>Open Servers, press Delete on a row, and confirm. Anvil removes only that server&rsquo;s folder from your Anvil data folder.</p>
                   </div>
                 </div>
                 <figure class="del-shot" style="margin:6px 0 14px">
@@ -474,17 +481,24 @@ npm run start:http           <span class="c"># http://127.0.0.1:8787/mcp</span><
             <div class="note warn" data-reveal>
               <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4l9 16H3z"/><path d="M12 10v4M12 17h.01"/></svg>
               <div>
-                <b>The Windows build is unsigned.</b> SmartScreen may show &ldquo;Windows protected your PC&rdquo; the first time: choose <b>More info</b>, then <b>Run anyway</b>. To verify the zip, compare <code class="inline">Get-FileHash .\anvil-windows.zip -Algorithm SHA256</code> with the SHA-256 in the release notes.
+                <b>The Windows build is unsigned.</b> SmartScreen may show &ldquo;Windows protected your PC&rdquo;. Choose <b>More info</b>, then <b>Run anyway</b>. Checksums for each installer are on the release page.
               </div>
             </div>
           </div>
         </div>
 
+        <div class="note" data-reveal>
+          <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v12M7 11l5 5 5-5M5 20h14"/></svg>
+          <div>
+            <b>Want another format?</b> The MSI (<code class="inline">Anvil_0.x.x_x64_en-US.msi</code>), the versioned installer (<code class="inline">Anvil_0.x.x_x64-setup.exe</code>) and the portable zip (<code class="inline">anvil-windows.zip</code>) are on the <a href="https://github.com/Nom-nom-hub/anvil/releases/latest" target="_blank" rel="noopener">releases page</a>, with checksums for each file.
+          </div>
+        </div>
+
         <div class="cta" data-reveal>
           <div class="cta-main">
-            <a class="btn pri lg" href="https://github.com/Nom-nom-hub/anvil/releases/latest/download/anvil-windows.zip">
+            <a class="btn pri lg" href="https://github.com/Nom-nom-hub/anvil/releases/latest/download/Anvil-Setup.exe">
               <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v12M7 11l5 5 5-5M5 20h14"/></svg>
-              Download anvil-windows.zip
+              Download Anvil-Setup.exe
             </a>
             <span class="fineprint">Points at the latest GitHub release &middot; MIT licensed &middot; Windows 10 / 11 x64</span>
           </div>
