@@ -1,14 +1,12 @@
 import fs from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import type { ServerSpec } from "./spec.js";
 import { ensureDir } from "../paths.js";
+import { readTemplateFile } from "./templates.js";
 
-const templatesDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../templates");
-const projectTemplates = path.join(templatesDir, "project");
-
+// Template files are resolved from the server code itself, never from the working folder.
 function template(rel: string): string {
-  return fs.readFileSync(path.join(projectTemplates, rel), "utf8");
+  return readTemplateFile(path.join("project", rel));
 }
 
 function apply(text: string, vars: Record<string, string>): string {
