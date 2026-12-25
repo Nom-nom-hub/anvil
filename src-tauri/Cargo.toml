@@ -1,0 +1,18 @@
+[package]
+name = "anvil"
+version = "0.2.0"
+description = "Anvil desktop shell: starts the local Anvil backend and shows its UI in a native window"
+authors = ["Teck"]
+license = "MIT"
+edition = "2021"
+rust-version = "1.77.2"
+
+[lib]
+name = "anvil_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }

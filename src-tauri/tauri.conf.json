@@ -1,0 +1,49 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Anvil",
+  "mainBinaryName": "Anvil",
+  "version": "0.2.0",
+  "identifier": "com.anvil.mcpbuilder",
+  "build": {
+    "frontendDist": "../web/dist"
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "Anvil",
+        "width": 1280,
+        "height": 840,
+        "minWidth": 1100,
+        "minHeight": 720,
+        "resizable": true,
+        "visible": false,
+        "url": "about:blank"
+      }
+    ],
+    "security": {
+      "csp": null
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["nsis", "msi"],
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.ico"
+    ],
+    "resources": ["server/*", "server/**/*"],
+    "shortDescription": "Build verified MCP servers with your own model",
+    "longDescription": "Anvil builds, tests, inspects and packages production-grade MCP servers locally with your own model API.",
+    "windows": {
+      "nsis": {
+        "installMode": "currentUser"
+      },
+      "webviewInstallMode": {
+        "type": "downloadBootstrapper"
+      }
+    }
+  }
+}
