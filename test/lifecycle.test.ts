@@ -33,7 +33,10 @@ describe("desktop shell backend lifecycle", () => {
       const baseUrl = `http://127.0.0.1:${started.port}`;
       const health = await fetch(`${baseUrl}/api/health`);
       expect(health.status).toBe(200);
-      expect(await health.json()).toEqual({ ok: true });
+      expect(await health.json()).toMatchObject({
+        ok: true,
+        templates: { ok: true, missing: [], files: expect.any(Number) },
+      });
 
       const page = await fetch(`${baseUrl}/`);
       expect(page.status).toBe(200);

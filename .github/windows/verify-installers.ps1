@@ -13,8 +13,20 @@ $required = @(
   "dist-server/server/index.js",
   "web/dist/index.html",
   "web/dist/shell.html",
-  "node_modules/@modelcontextprotocol/sdk/package.json"
+  "node_modules/@modelcontextprotocol/sdk/package.json",
+  "templates/example-tool.ts",
+  "templates/project/vitest.config.ts"
 )
+
+# Every file under the repo `templates` tree must be in `server/templates` too.
+$repoTemplates = (Resolve-Path "templates").Path
+$repoTemplateFiles = @(Get-ChildItem $repoTemplates -Recurse -File -Force | ForEach-Object {
+  $_.FullName.Substring($repoTemplates.Length + 1).Replace("\", "/")
+})
+if ($repoTemplateFiles -notcontains "project/vitest.config.ts" -or $repoTemplateFiles -notcontains "example-tool.ts") {
+  Write-Host "::error title=Installer server folder check::The repo templates folder is missing example-tool.ts or project/vitest.config.ts"
+  throw "The repo templates folder is missing example-tool.ts or project/vitest.config.ts"
+}
 
 function Describe([string]$dir) {
   if (-not (Test-Path $dir)) { return "$dir (missing)" }
@@ -42,6 +54,24 @@ function Test-ServerFolder([string]$appRoot, [string]$label) {
       Fail "$label ($server) does not contain server/$rel. Server folder: [$(Describe $server)]"
     }
   }
+  $templates = Join-Path $server "templates"
+  if (-not (Test-Path -PathType Container $templates)) {
+    Fail "$label ($server) has no server/templates folder. Server folder: [$(Describe $server)]"
+  }
+  foreach ($rel in $repoTemplateFiles) {
+    $path = Join-Path $templates $rel
+    if (-not (Test-Path -PathType Leaf $path)) {
+      Fail "$label ($server) is missing server/templates/$rel. Installed templates: [$(Describe $templates)]"
+    }
+  }
+  $installedTemplates = @(Get-ChildItem $templates -Recurse -File -Force | ForEach-Object {
+    $_.FullName.Substring($templates.Length + 1).Replace("\", "/")
+  })
+  $extra = @($installedTemplates | Where-Object { $repoTemplateFiles -notcontains $_ })
+  if ($extra.Count -gt 0) {
+    Fail "$label has unexpected files in server/templates: [$($extra -join ', ')]"
+  }
+  Write-Host "OK $label contains all $($repoTemplateFiles.Count) template files in server/templates (including example-tool.ts and project/vitest.config.ts)"
   Write-Host "OK $label contains Anvil.exe and the server folder ($($required.Count) files checked) at $appRoot"
 }
 
@@ -90,7 +120,7 @@ try {
   }
   Write-Host "MSI payload app folder: $($msiExe.DirectoryName)"
   Test-ServerFolder $msiExe.DirectoryName "The MSI payload"
-  Write-Host "VERIFY INSTALLERS PASSED: NSIS install and MSI payload both contain Anvil.exe and the server folder."
+  Write-Host "VERIFY INSTALLERS PASSED: NSIS install and MSI payload both contain Anvil.exe, the server folder and all $($repoTemplateFiles.Count) files of the project templates tree under server/templates."
 } catch {
   Write-Host "VERIFY INSTALLERS FAILED: $($_.Exception.Message)"
   exit 1
