@@ -116,8 +116,8 @@ export function ShipScreen({ meta, pkg, loading, onRefresh, onGo }: ShipScreenPr
           <div className="ico"><Icon name="plug" /></div>
           <h3>Project bundle</h3>
           <p>One zip of the built project: sources, tests, docs, dist and lockfile.</p>
-          <button className="btn sm" type="button" onClick={() => void pack("zip")} disabled={packing !== null}>
-            {packing === "zip" ? "Exporting…" : "Export .zip"}
+          <button className="btn sm" id="exportBundleBtn" type="button" onClick={() => void pack("zip")} disabled={packing !== null}>
+            {packing === "zip" ? "Exporting…" : "Export bundle"}
           </button>
           {packState?.kind === "zip" ? <div className="note-line">{packState.text}</div> : null}
         </div>

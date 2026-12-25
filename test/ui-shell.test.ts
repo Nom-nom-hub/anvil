@@ -9,8 +9,12 @@ const root = path.resolve(fileURLToPath(new URL(".", import.meta.url)), "..");
 const read = (rel: string): string => fs.readFileSync(path.join(root, rel), "utf8");
 
 const app = read("web/src/App.tsx");
-const css = read("web/src/styles.css");
+const css = read("web/src/styles.css") + "\n" + read("web/src/ui.css");
 const shell = read("web/public/shell.html");
+const buildScreen = read("web/src/screens/BuildScreen.tsx");
+const connectScreen = read("web/src/screens/ConnectScreen.tsx");
+const testsScreen = read("web/src/screens/TestsScreen.tsx");
+const shipScreen = read("web/src/screens/ShipScreen.tsx");
 const tauri = JSON.parse(read("src-tauri/tauri.conf.json")) as {
   version: string;
   app: { windows: Array<{ title: string; maximized?: boolean; decorations?: boolean; url?: string }> };
@@ -90,6 +94,48 @@ describe("desktop app frame", () => {
     expect(remote.local).toBe(false);
     expect(remote.remote.urls).toContain("http://127.0.0.1:*");
     expect(remote.permissions).toContain("allow-set-window-title");
+  });
+
+  it("puts Run tests only on Inspector & tests and Export bundle only on Package", () => {
+    const toolbar = app.slice(app.indexOf('<header className="toolbar">'), app.indexOf("</header>"));
+    expect(toolbar).not.toContain("Run tests");
+    expect(toolbar).not.toContain("Export bundle");
+    expect(toolbar).not.toContain("Export .zip");
+    expect(app).not.toContain('onClick={() => void runTests()}></button>');
+    expect(testsScreen).toContain("Run tests");
+    expect(testsScreen).toContain('id="runTestsBtn"');
+    expect(shipScreen).toContain("Export bundle");
+    expect(shipScreen).toContain('id="exportBundleBtn"');
+    expect(buildScreen).not.toContain("Run tests");
+    expect(buildScreen).not.toContain("Export bundle");
+  });
+
+  it("replaces the numbered steps and the production checklist with one live status line", () => {
+    expect(buildScreen).not.toContain("PRODUCTION_CHECKS");
+    expect(buildScreen).not.toContain("What \"production\" adds");
+    expect(buildScreen).not.toContain('className="steps"');
+    expect(buildScreen).toContain('id="buildStatus"');
+    expect(buildScreen).toContain("buildStatusLine({ status, building, steps, feed })");
+    expect(buildScreen).toContain('className="term-b feed"');
+    expect(css).toMatch(/\.build-status\{/);
+    expect(css).toMatch(/\.term-b\.feed\{height:288px/);
+  });
+
+  it("checks for updates on launch and from Model API, and installs only after Update", () => {
+    expect(app).toContain("useUpdater()");
+    expect(app).toContain('id="updateBar"');
+    expect(app).not.toMatch(/autoUpdate|installUpdateWithout/i);
+    expect(connectScreen).toContain('id="checkUpdates"');
+    expect(connectScreen).toContain("Check for updates");
+    expect(connectScreen).toContain("<ModelPicker");
+    expect(connectScreen).toContain('<Dropdown');
+    expect(connectScreen).not.toContain("<datalist");
+    expect(connectScreen).not.toContain('list="model-options"');
+    expect(buildScreen).toContain('id="buildModel"');
+    expect(read("web/src/updater.ts")).toContain('/api/update/status');
+    expect(read("web/src/updater.ts")).toContain('invoke("quit_app")');
+    expect(css).toMatch(/\.update-bar\{/);
+    expect(css).toMatch(/\.dd-list\{/);
   });
 
   it("ships templates inside the server resources and keeps versions in step", () => {
