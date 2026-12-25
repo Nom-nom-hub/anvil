@@ -163,11 +163,11 @@ jobs:
           - ``Anvil_${version}_x64_en-US.msi`` - MSI package for managed or scripted installs.
           - ``anvil-windows.zip`` - the installer, the MSI, a portable folder (``Anvil.exe`` plus its ``server`` folder) and ``README.md`` with install steps.
 
-          Changes in this build (v0.2.7):
-          - "Add a tool" on a built server's Tools page asks for one plain sentence about what the new tool should do. The model gets the existing server's manifest, current tools, runtime helpers and file tree, writes one new tool file and adds it to the registry without touching the other tools. Anvil compiles it in a hidden staging folder, starts it, lists tools to confirm the new tool is there, and calls it once when it needs no key. If the tool needs a key that is not saved, one plain line says so and the tool is still kept. If the build or the tool list fails, the old files stay byte for byte and one plain line gives the reason.
-          - "Save tool" writes the new tool, the registry change and a patch version bump, rebuilds, and adds a before/after entry to the heal log. The new tool then shows a "new" mark next to the tools that were already there.
-          - Starter recipes under the New server sentence box: "Plain server" plus five real no-key recipes (Notes, Calculator, Date and time, Read local files, Random picker). Picking one fills the sentence box with a real, editable sentence. It does not create files or servers until Build is pressed.
-          - The top toolbar, dark look, one-line build status and page layout are unchanged. The test suite adds SSR checks for the Add a tool panel and the recipe row.
+          Changes in this build (v0.2.8):
+          - "Use this server" now works for servers that need a key. The entry written into Claude Desktop, Cursor or VS Code has an ``env`` block with the server's saved keys, read from Anvil's saved key store. The real key is written only into that app's config file and never into logs. The copyable entry shows the variable name with a masked value, and a plain line says the real key is written into the entry. If a required key is missing, one plain line names it and the entry is still written without it.
+          - "Export" on a built server writes one zip next to its folder (``<slug>-export.zip``): source, manifest, tools, tests and docs, with no keys, no dependencies and no build output.
+          - "Import" on the Servers list takes such a zip, installs and builds it, and adds it as a new server marked ``imported``. If the folder name already exists, the imported server gets a fresh name. A bad or unrelated zip shows one plain line and creates nothing. Imported servers open, list tools and work with "Use this server" like any other server.
+          - The top toolbar, dark look, one-line build status and page layout are unchanged. The test suite adds SSR checks for the masked env line and the export and import buttons.
 
           The build is unsigned. Windows SmartScreen may warn the first time: choose More info, then Run anyway.
 
