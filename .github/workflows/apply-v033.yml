@@ -1,0 +1,30 @@
+name: apply-v033
+on:
+  push:
+    branches: [hotfix/v0.3.3]
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: hotfix/v0.3.3
+          fetch-depth: 0
+      - name: Apply prepared v0.3.3 patch
+        run: |
+          set -euo pipefail
+          if [ ! -f .patchwork/READY ]; then echo "Patch chunks are not complete yet."; exit 0; fi
+          cat .patchwork/v033-*.b64 | base64 -d | gzip -dc > /tmp/v033.patch
+          actual=$(sha256sum /tmp/v033.patch | cut -d' ' -f1)
+          if [ "$actual" != "b98e1c759bcae51ddf0d1b813e47ccff8aaa934636cc0d4aa77d4de04ecf39c0" ]; then echo "Patch checksum mismatch: $actual"; exit 1; fi
+          git apply --check /tmp/v033.patch
+          git apply /tmp/v033.patch
+          rm -rf .patchwork
+          git config user.name "Teck"
+          git config user.email "teck@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then echo "No changes to commit."; exit 0; fi
+          git commit -m "Fix template, tool-file and server-start failures for v0.3.3"
+          git push origin HEAD:hotfix/v0.3.3
