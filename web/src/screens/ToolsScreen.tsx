@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import type { InspectOutcome, McpTool, ServerMeta, UseResult, UseTarget } from "../api";
 import { formatDuration, post } from "../api";
 import { CopyButton, Icon, JsonBlock, toolBadge } from "../highlight";
+import { AddToolControls } from "../AddToolControls";
 import { buildTryArguments, tryFieldsFromSchema, type TryField } from "../try-tool";
 
 export interface ToolsScreenProps {
@@ -278,6 +279,7 @@ export function ToolsScreen({ meta, tools, loading, error, onGo }: ToolsScreenPr
   return (
     <section className="screen" id="scr-tools">
       <div className="tools-bar">
+        <AddToolControls slug={meta.slug} />
         <button className="btn sm" id="useServerBtn" type="button" aria-expanded={useOpen} aria-controls="usePanel" onClick={() => setUseOpen((open) => !open)}>
           <Icon name="plug" />
           {useOpen ? "Close" : "Use this server"}
@@ -307,10 +309,12 @@ export function ToolsScreen({ meta, tools, loading, error, onGo }: ToolsScreenPr
           {!loading && !error && tools.length === 0 ? <div className="tree-placeholder" style={{ padding: "10px 4px" }}>This server exposes no tools.</div> : null}
           {filtered.map((tool) => {
             const badge = toolBadge(tool.annotations);
+            const isNew = meta.newTools?.includes(tool.name) === true;
             return (
               <button key={tool.name} type="button" className={`titem${tool.name === activeName ? " on" : ""}`} onClick={() => pickTool(tool.name)}>
                 <div className="n">
                   {tool.name} <span className={`m ${badge.cls}`}>{badge.text}</span>
+                  {isNew ? <span className="m new">new</span> : null}
                 </div>
                 <div className="d">{(tool.description ?? "").slice(0, 120)}{(tool.description ?? "").length > 120 ? "…" : ""}</div>
               </button>
@@ -327,6 +331,7 @@ export function ToolsScreen({ meta, tools, loading, error, onGo }: ToolsScreenPr
             <div className="kwrap">
               <h2 id="toolName">
                 {selected.name} <span className={`m ${toolBadge(selected.annotations).cls}`}>{toolBadge(selected.annotations).text}</span>
+                {meta.newTools?.includes(selected.name) ? <span className="m new">new</span> : null}
               </h2>
               <p id="toolDesc">{selected.description}</p>
               <div className="kv">
