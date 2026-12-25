@@ -54,6 +54,7 @@ describe("long briefs", () => {
         modelError: null,
         onPickModel: noop,
         onBuild: noop,
+        onStop: noop,
         onGo: noop,
       }),
     );

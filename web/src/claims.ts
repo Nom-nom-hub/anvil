@@ -108,12 +108,12 @@ export const CLAIM_GROUPS: ClaimGroup[] = [
       {
         title: "Live feed while the build runs",
         label: "Working",
-        line: "Model calls, file writes, commands and check results appear as the build runs.",
+        line: "Model calls, file writes, commands and check results appear as the build runs in a full-width panel at the bottom of the build screen.",
       },
       {
         title: "Waiting, thinking and writing",
         label: "Working",
-        line: "While a model call runs, the feed shows waiting, thinking or writing and streams reasoning and text as the provider sends them.",
+        line: "While a model call runs, the feed shows waiting, thinking or writing, streams reasoning and text, follows new lines, and offers Jump to latest when scrolled up.",
       },
       {
         title: "Every file write with its path",
@@ -143,7 +143,7 @@ export const CLAIM_GROUPS: ClaimGroup[] = [
       {
         title: "Long waits for slow models",
         label: "Working",
-        line: "A model call has no total time limit. It stops only after 30 minutes with no data at all; ANVIL_MODEL_IDLE_MS changes that.",
+        line: "A model call and build wait have no time limit. A running timer shows Working, 12m 40s and only the Stop button cancels; Test this server keeps its 60 second limit.",
       },
     ],
   },

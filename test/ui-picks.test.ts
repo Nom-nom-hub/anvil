@@ -164,6 +164,7 @@ describe("model pickers keep the picked model", () => {
         modelError: null,
         onPickModel: noop,
         onBuild: noop,
+        onStop: noop,
         onGo: noop,
       }),
     );

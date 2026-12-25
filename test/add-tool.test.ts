@@ -8,7 +8,8 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { runCommand } from "../src/server/build/run.js";
 import { scaffoldProject, writeRegistry } from "../src/server/build/scaffold.js";
 import type { ServerSpec } from "../src/server/build/spec.js";
-import type { AddToolState } from "../src/server/add-tool.js";
+import { parseCandidate } from "../src/server/add-tool-prompt.js";
+import { ADD_TOOL_MAX_RETRIES, type AddToolState } from "../src/server/add-tool.js";
 import { startAnvilServer, type StartedServer } from "../src/server/index.js";
 import { listMcpTools } from "../src/server/mcp.js";
 import { getServer, listProjectFiles, writeMeta, type ServerMeta } from "../src/server/projects.js";
@@ -131,6 +132,73 @@ export default defineTool({
 });
 `;
 
+const DATE_TOOL = `// Local date helper: first line is a comment, not an import.
+import { z } from "zod";
+import { defineTool } from "../tool.js";
+
+const inputSchema = z.strictObject({ year: z.number().int().min(2000).max(2100).describe("Calendar year to list holidays for.") });
+
+const outputSchema = z.strictObject({
+  year: z.number().int(),
+  holidays: z.array(
+    z.strictObject({
+      name: z.string(),
+      date: z.string(),
+    }),
+  ),
+});
+
+export default defineTool({
+  name: "local-date-time",
+  title: "Local date time",
+  description: "Return the dates of New Year's Day, Independence Day and Christmas Day for a given year. Use this when the user asks for the date of holidays for the year. Returns the year and a holiday list with names and ISO dates. Works locally and needs no key.",
+  inputSchema,
+  outputSchema,
+  exampleInput: { year: 2026 },
+  annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  timeoutMs: 10000,
+  retries: 0,
+  async handler(args) {
+    return {
+      year: args.year,
+      holidays: [
+        { name: "New Year's Day", date: args.year + "-01-01" },
+        { name: "Independence Day", date: args.year + "-07-04" },
+        { name: "Christmas Day", date: args.year + "-12-25" },
+      ],
+    };
+  },
+});
+`;
+
+function proseWrapped(source: string): string {
+  return `Here is the complete tool file for local_date_time.\n\n\`\`\`ts\n${source}\n\`\`\`\n\nThis file needs no key. Save it as src/tools/local_date_time.ts and keep the other files unchanged.`;
+}
+
+function unifiedPatch(filePath: string, source: string): string {
+  const lines = source.trimEnd().split("\n");
+  return [
+    `diff --git a/${filePath} b/${filePath}`,
+    "new file mode 100644",
+    "--- /dev/null",
+    `+++ b/${filePath}`,
+    `@@ -0,0 +1,${lines.length} @@`,
+    ...lines.map((line) => `+${line}`),
+    "diff --git a/src/registry.ts b/src/registry.ts",
+    "--- a/src/registry.ts",
+    "+++ b/src/registry.ts",
+    "@@ -1,3 +1,4 @@",
+    " import { z } from \"zod\";",
+    `+import tool_local_date_time from \"./tools/local_date_time.js\";`,
+    " export const tools = [];",
+  ].join("\n");
+}
+
+function applyPatchText(filePath: string, source: string): string {
+  const lines = source.trimEnd().split("\n");
+  return ["*** Begin Patch", `*** Add File: ${filePath}`, ...lines.map((line) => `+${line}`), "*** End Patch"].join("\n");
+}
+
 const BROKEN_TOOL = LOCAL_TOOL.replace("return { words: words.length, characters: args.text.length };", 'const bad: number = "oops"; return { bad };');
 const NO_OUTPUT_TOOL = LOCAL_TOOL.replace("const outputSchema = z.strictObject({\n  words: z.number().int().min(0),\n  characters: z.number().int().min(0),\n});\n\n", "").replace("  outputSchema,\n", "");
 const CRASH_TOOL = LOCAL_TOOL.replace('import { defineTool } from "../tool.js";', 'import { defineTool } from "../tool.js";\nthrow new Error("boom at load");');
@@ -141,6 +209,7 @@ let app: StartedServer;
 let base = "";
 let home = "";
 let modelReply = "";
+const modelReplyQueue: string[] = [];
 const modelRequests: Array<{ messages?: Array<{ role?: string; content?: string }> }> = [];
 const fixtureDirs: string[] = [];
 const previousEnv: Record<string, string | undefined> = {};
@@ -245,11 +314,12 @@ beforeAll(async () => {
         } catch {
           modelRequests.push({});
         }
+        const reply = modelReplyQueue.length > 0 ? (modelReplyQueue.shift() as string) : modelReply;
         writeJsonResponse(res, 200, {
           id: "chatcmpl-add-stub",
           object: "chat.completion",
           model: "fake-builder",
-          choices: [{ index: 0, finish_reason: "stop", message: { role: "assistant", content: modelReply } }],
+          choices: [{ index: 0, finish_reason: "stop", message: { role: "assistant", content: reply } }],
         });
         return;
       }
@@ -457,5 +527,127 @@ describe("Add a tool", () => {
     expect(callFail.body.last?.line).toContain("old files were kept");
     expect(snapshotTree(dir)).toEqual(beforeTree);
     expect(fs.existsSync(path.join(dir, ".anvil", "add-tool-stage"))).toBe(false);
+  });
+
+  it("accepts a prose-wrapped file for local-date-time and keeps old files until Save", async () => {
+    const { dir } = await buildFixture("add-prose");
+    const beforeTree = snapshotTree(dir);
+    const requestsBefore = modelRequests.length;
+    modelReply = proseWrapped(DATE_TOOL);
+    const added = await postAdd("add-prose", "", { sentence: "date of holidays for the year" });
+    expect(added.status, JSON.stringify(added.body)).toBe(200);
+    expect(added.body.pending?.tool).toBe("local_date_time");
+    expect(added.body.pending?.file).toBe("src/tools/local_date_time.ts");
+    expect(added.body.pending?.needsKey).toBe(false);
+    expect(added.body.pending?.callLine).toContain("ran once");
+    expect(modelRequests.length - requestsBefore).toBe(1);
+    expect(snapshotTree(dir)).toEqual(beforeTree);
+    expect(fs.existsSync(path.join(dir, "src", "tools", "local_date_time.ts"))).toBe(false);
+
+    const prompt = lastPrompt();
+    expect(prompt).toContain("REPLY FORMAT (exact)");
+    expect(prompt).toContain("```ts");
+    expect(prompt).toContain("src/tools/<snake_case_name>.ts");
+    expect(prompt).toContain("The first line of the file must be: import { z } from \"zod\";");
+    expect(prompt).toContain("Do not send a patch, a diff, multiple files");
+
+    const saved = await postAdd("add-prose", "save", {});
+    expect(saved.status, JSON.stringify(saved.body)).toBe(200);
+    expect(saved.body.pending).toBeNull();
+    expect(saved.body.last?.ok).toBe(true);
+    const newFile = fs.readFileSync(path.join(dir, "src", "tools", "local_date_time.ts"), "utf8");
+    expect(newFile).toContain('name: "local_date_time"');
+    const tools = await listMcpTools(dir);
+    expect(tools.map((tool) => tool.name)).toContain("local_date_time");
+    expect(beforeTree["src/tools/local_date_time.ts"]).toBeUndefined();
+  });
+
+  it("retries parse failures as real model calls, quotes the failed reply, and keeps the old files", async () => {
+    const { dir } = await buildFixture("add-retry");
+    const beforeTree = snapshotTree(dir);
+    const requestsBefore = modelRequests.length;
+    modelReplyQueue.push("I could not write that tool yet.", proseWrapped(DATE_TOOL));
+    const added = await postAdd("add-retry", "", { sentence: "date of holidays for the year" });
+    expect(added.status, JSON.stringify(added.body)).toBe(200);
+    expect(added.body.pending?.tool).toBe("local_date_time");
+    expect(modelRequests.length - requestsBefore).toBe(2);
+    expect(snapshotTree(dir)).toEqual(beforeTree);
+
+    const retryRequest = modelRequests[requestsBefore + 1];
+    const retryPrompt = (retryRequest?.messages ?? []).map((message) => message.content ?? "").join("\n");
+    expect(retryRequest?.messages?.some((message) => message.role === "assistant" && message.content === "I could not write that tool yet.")).toBe(true);
+    expect(retryPrompt).toContain("I could not write that tool yet.");
+    expect(retryPrompt).toContain("PREVIOUS_REPLY");
+    expect(retryPrompt).toContain("did not contain a complete tool file");
+    expect(retryPrompt).toContain("REPLY FORMAT (exact)");
+    expect(modelReplyQueue).toHaveLength(0);
+  });
+
+  it("retries up to three more model calls, then says plainly what the model sent back", async () => {
+    const { dir } = await buildFixture("add-retry-fail");
+    const beforeTree = snapshotTree(dir);
+    const requestsBefore = modelRequests.length;
+    modelReplyQueue.push("bad reply one", "bad reply two", "bad reply three", "final bad reply four");
+    const failed = await postAdd("add-retry-fail", "", { sentence: "date of holidays for the year" });
+    expect(failed.status, JSON.stringify(failed.body)).toBe(200);
+    expect(failed.body.pending).toBeNull();
+    expect(failed.body.last?.ok).toBe(false);
+    expect(modelRequests.length - requestsBefore).toBe(1 + ADD_TOOL_MAX_RETRIES);
+    expect(ADD_TOOL_MAX_RETRIES).toBe(3);
+    const line = failed.body.last?.line ?? "";
+    expect(line).toContain("did not return a usable new tool file");
+    expect(line).toContain("after 3 retries");
+    expect(line).toContain("The model sent back:");
+    expect(line).toContain("final bad reply four");
+    expect(line).toContain("old files were kept");
+    expect(snapshotTree(dir)).toEqual(beforeTree);
+
+    const retryPrompts = modelRequests.slice(requestsBefore + 1).map((request) => (request.messages ?? []).map((message) => message.content ?? "").join("\n"));
+    expect(retryPrompts[0]).toContain("bad reply one");
+    expect(retryPrompts[1]).toContain("bad reply two");
+    expect(retryPrompts[2]).toContain("bad reply three");
+    for (const prompt of retryPrompts) {
+      expect(prompt).toContain("PREVIOUS_REPLY");
+      expect(prompt).toContain("the reply did not contain a complete tool file");
+    }
+    expect(modelReplyQueue).toHaveLength(0);
+  });
+});
+
+describe("Add a tool parser shapes", () => {
+  const existing = new Set([TOOL_NAME]);
+
+  it("accepts a fenced code block with prose around it", () => {
+    const parsed = parseCandidate(proseWrapped(LOCAL_TOOL), existing);
+    expect(parsed.ok).toBe(true);
+    if (parsed.ok) expect(parsed.value.name).toBe("count_words");
+  });
+
+  it("accepts an unfenced file with prose before and after, even when the first line is not an import", () => {
+    const parsed = parseCandidate(`Sure, here is the new tool.\n\n${DATE_TOOL}\n\nThat is all; save it when ready.`, existing);
+    expect(parsed.ok).toBe(true);
+    if (parsed.ok) {
+      expect(parsed.value.name).toBe("local_date_time");
+      expect(parsed.value.source).toContain('name: "local_date_time"');
+      expect(parsed.value.source.startsWith("// Local date helper")).toBe(true);
+    }
+  });
+
+  it("accepts a whole unified patch with the new tool and a registry change", () => {
+    const parsed = parseCandidate(unifiedPatch("src/tools/local_date_time.ts", DATE_TOOL), existing);
+    expect(parsed.ok).toBe(true);
+    if (parsed.ok) expect(parsed.value.name).toBe("local_date_time");
+  });
+
+  it("accepts a *** Begin Patch Add File block", () => {
+    const parsed = parseCandidate(applyPatchText("src/tools/local_date_time.ts", DATE_TOOL), existing);
+    expect(parsed.ok).toBe(true);
+    if (parsed.ok) expect(parsed.value.name).toBe("local_date_time");
+  });
+
+  it("still fails plainly when there is no tool file at all", () => {
+    const parsed = parseCandidate("I could not write that tool.", existing);
+    expect(parsed.ok).toBe(false);
+    if (!parsed.ok) expect(parsed.reason).toContain("complete tool file");
   });
 });

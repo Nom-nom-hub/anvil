@@ -246,6 +246,15 @@ async function handleApi(req: IncomingMessage, res: ServerResponse, url: URL): P
     return;
   }
 
+  const buildStop = pathname.match(/^\/api\/builds\/([0-9a-f-]+)\/stop$/);
+  if (method === "POST" && buildStop) {
+    if (!buildManager.get(buildStop[1])) throw new HttpError(404, "Build not found.");
+    await readJsonBody(req);
+    const stopped = buildManager.cancel(buildStop[1]);
+    sendJson(res, 200, { ok: stopped });
+    return;
+  }
+
   const buildMatch = pathname.match(/^\/api\/builds\/([0-9a-f-]+)$/);
   if (method === "GET" && buildMatch) {
     const view = buildManager.get(buildMatch[1]);

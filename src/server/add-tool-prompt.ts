@@ -2,10 +2,22 @@ import fs from "node:fs";
 import path from "node:path";
 import { listProjectFiles, type ServerMeta } from "./projects.js";
 
+/** Exact reply shape Anvil asks for, repeated in the request and every retry. */
+export const ADD_TOOL_FORMAT = [
+  "REPLY FORMAT (exact)",
+  "- Reply with ONE fenced code block only: open with ```ts on its own line and close with ``` on its own line.",
+  "- Put one complete file inside the block: src/tools/<snake_case_name>.ts.",
+  "- The first line of the file must be: import { z } from \"zod\";",
+  "- The second line must be: import { defineTool } from \"../tool.js\";",
+  "- The name in defineTool must be snake_case and match the file name (for example local_date_time in src/tools/local_date_time.ts).",
+  "- Do not send a patch, a diff, multiple files, a file path heading, or any prose before or after the code block.",
+].join("\n");
+
 export const ADD_TOOL_SYSTEM_PROMPT = `You are Anvil's MCP engineer adding ONE new tool to an existing TypeScript MCP server.
 
 HOW TO ANSWER
-- Return ONLY the complete new TypeScript file in one fenced code block. No explanations.
+${ADD_TOOL_FORMAT}
+No explanations before or after the block.
 
 FILE RULES (TypeScript strict, ESM, Node 22)
 - Start with:
@@ -73,14 +85,180 @@ export interface Candidate {
   source: string;
 }
 
-export function parseCandidate(content: string, existing: Set<string>): { ok: true; value: Candidate } | { ok: false; reason: string } {
-  let text = (content ?? "").trim();
-  const fence = text.match(/```(?:typescript|ts|tsx)?[ \t]*\r?\n([\s\S]*?)```/i);
-  if (fence?.[1]) {
-    text = fence[1].trim();
-  } else {
-    const start = text.search(/(?:^|\n)\s*import\s+/);
-    if (start > 0) text = text.slice(start).trim();
+type ParseResult = { ok: true; value: Candidate } | { ok: false; reason: string };
+
+/** Index just after the closing `)` (and optional `;`) of the defineTool(...) call. */
+function findDefineToolEnd(text: string, defineIndex: number): number {
+  const open = text.indexOf("(", defineIndex);
+  if (open < 0) return -1;
+  let depth = 0;
+  let quote: string | null = null;
+  let lineComment = false;
+  let blockComment = false;
+  for (let i = open; i < text.length; i += 1) {
+    const ch = text[i] ?? "";
+    const next = text[i + 1] ?? "";
+    if (lineComment) {
+      if (ch === "\n") lineComment = false;
+      continue;
+    }
+    if (blockComment) {
+      if (ch === "*" && next === "/") {
+        blockComment = false;
+        i += 1;
+      }
+      continue;
+    }
+    if (quote) {
+      if (ch === "\\") {
+        i += 1;
+        continue;
+      }
+      if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === "/" && next === "/") {
+      lineComment = true;
+      i += 1;
+      continue;
+    }
+    if (ch === "/" && next === "*") {
+      blockComment = true;
+      i += 1;
+      continue;
+    }
+    if (ch === '"' || ch === "'" || ch === "`") {
+      quote = ch;
+      continue;
+    }
+    if (ch === "(") depth += 1;
+    else if (ch === ")") {
+      depth -= 1;
+      if (depth === 0) {
+        let end = i + 1;
+        if (text[end] === ";") end += 1;
+        return end;
+      }
+    }
+  }
+  return -1;
+}
+
+/**
+ * Cuts one complete tool file out of prose. The file may start with a comment or a
+ * declaration instead of the import line; it ends at the closing defineTool call.
+ */
+function extractSourceRegion(text: string): string | null {
+  const defineMatch = /export\s+default\s+defineTool\s*\(/.exec(text);
+  if (!defineMatch) return null;
+  const beforeLines = text.slice(0, defineMatch.index).split("\n");
+  let startLine = beforeLines.length - 1;
+  for (let index = 0; index < beforeLines.length; index += 1) {
+    if (/^\s*(?:import\b|export\b|const\b|let\b|var\b|function\b|type\b|interface\b|class\b|\/\*|\*|\/\/)/.test(beforeLines[index] ?? "")) {
+      startLine = index;
+      break;
+    }
+  }
+  const start = beforeLines.slice(0, startLine).reduce((sum, line) => sum + line.length + 1, 0);
+  const defineIndex = text.indexOf("defineTool", defineMatch.index);
+  const end = findDefineToolEnd(text, defineIndex);
+  if (end < 0) return text.slice(start).trim();
+  return text.slice(start, end).trim();
+}
+
+function extractFencedBlocks(text: string): string[] {
+  const blocks: string[] = [];
+  const fence = /(?:```|~~~)[^\n]*\n([\s\S]*?)(?:```|~~~)/g;
+  for (const match of text.matchAll(fence)) {
+    if (match[1]) blocks.push(match[1].trim());
+  }
+  return blocks;
+}
+
+function parseDiffPath(raw: string): string {
+  let value = (raw.trim().split("\t")[0] ?? "").trim();
+  if (value.startsWith('"') && value.endsWith('"') && value.length > 1) value = value.slice(1, -1);
+  return value.replace(/^[ab]\//, "");
+}
+
+/**
+ * Pulls complete new-file contents out of unified diffs, git diffs and *** Begin Patch
+ * style patches. Registry hunks in the same patch are skipped: Anvil updates the
+ * registry itself.
+ */
+function extractPatchCandidates(text: string): string[] {
+  const out: string[] = [];
+  const lines = text.split("\n");
+
+  // *** Begin Patch / *** Add File: src/tools/name.ts
+  for (let i = 0; i < lines.length; i += 1) {
+    const match = /^\*{3}\s+(?:Add|Update)\s+File:\s*(.+?)\s*$/i.exec(lines[i] ?? "");
+    if (!match) continue;
+    const filePath = (match[1] ?? "").replace(/^["']|["']$/g, "");
+    const body: string[] = [];
+    let j = i + 1;
+    for (; j < lines.length; j += 1) {
+      const line = lines[j] ?? "";
+      if (/^\*{3}\s+/.test(line)) break;
+      if (line.startsWith("@@") || line.startsWith("***")) continue;
+      if (line.startsWith("+")) body.push(line.slice(1));
+      else if (line.startsWith(" ")) body.push(line.slice(1));
+      else if (line.startsWith("-") || line.startsWith("\\")) continue;
+      else body.push(line);
+    }
+    const content = body.join("\n").trim();
+    if (filePath.endsWith(".ts") && /defineTool\s*\(/.test(content)) out.push(content);
+    i = j - 1;
+  }
+
+  // diff --git a/... b/... and plain --- / +++ --- / +++ unified diffs.
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i] ?? "";
+    const next = lines[i + 1] ?? "";
+    const sectionStart = line.startsWith("diff --git ") || (line.startsWith("--- ") && next.startsWith("+++ "));
+    if (!sectionStart) continue;
+    let j = i;
+    if (line.startsWith("diff --git ")) {
+      j += 1;
+      while (j < lines.length && !(lines[j] ?? "").startsWith("--- ") && !(lines[j] ?? "").startsWith("@@ ") && !(lines[j] ?? "").startsWith("diff --git ")) j += 1;
+    }
+    if (j >= lines.length) break;
+    if (!((lines[j] ?? "").startsWith("--- ") && (lines[j + 1] ?? "").startsWith("+++ "))) {
+      i = j - 1;
+      continue;
+    }
+    const newPath = parseDiffPath((lines[j + 1] ?? "").slice(4));
+    j += 2;
+    const body: string[] = [];
+    let sawHunk = false;
+    for (; j < lines.length; j += 1) {
+      const current = lines[j] ?? "";
+      if (current.startsWith("diff --git ")) break;
+      if (current.startsWith("--- ") && (lines[j + 1] ?? "").startsWith("+++ ")) break;
+      if (current.startsWith("@@")) {
+        sawHunk = true;
+        continue;
+      }
+      if (current.startsWith("\\")) continue;
+      if (current.startsWith("+")) body.push(current.slice(1));
+      else if (current.startsWith(" ")) body.push(current.slice(1));
+      else if (current.startsWith("-")) continue;
+      else if (!sawHunk) continue;
+      else if (current.startsWith("***")) break;
+      else body.push("");
+    }
+    const content = body.join("\n").trim();
+    if (newPath !== "/dev/null" && newPath.endsWith(".ts") && /defineTool\s*\(/.test(content)) out.push(content);
+    i = j - 1;
+  }
+
+  return out;
+}
+
+function validateCandidate(raw: string, existing: Set<string>): ParseResult {
+  let text = (raw ?? "").replace(/\r\n?/g, "\n").replace(/^\uFEFF/, "").trim();
+  if (text.startsWith("```") || text.startsWith("~~~")) {
+    text = text.replace(/^(?:```|~~~)[^\n]*\n/, "").replace(/\n(?:```|~~~)\s*$/, "").trim();
   }
   if (text.length < 40 || text.length > 80_000) return { ok: false, reason: "the reply did not contain a complete tool file" };
   if (!/export\s+default\s+defineTool\s*\(/.test(text)) return { ok: false, reason: "the file does not export default defineTool" };
@@ -105,10 +283,18 @@ export function parseCandidate(content: string, existing: Set<string>): { ok: tr
       return { ok: false, reason: `the file imports ${spec}, which is not allowed` };
     }
   }
-  const nameMatch = text.match(/\bname\s*:\s*["'`]([a-z][a-z0-9_]{2,48})["'`]/);
-  if (!nameMatch?.[1]) return { ok: false, reason: "the tool name is missing or not snake_case" };
-  const name = nameMatch[1];
+  const defineIndex = text.search(/export\s+default\s+defineTool\s*\(/);
+  const afterDefine = text.slice(defineIndex);
+  const nameMatch = afterDefine.match(/\bname\s*:\s*(["'`])([^"'`]+)\1/);
+  if (!nameMatch?.[2]) return { ok: false, reason: "the tool name is missing or not snake_case" };
+  const rawName = nameMatch[2].trim();
+  const name = rawName.toLowerCase().replace(/[\s-]+/g, "_");
+  if (!/^[a-z][a-z0-9_]{2,48}$/.test(name)) return { ok: false, reason: "the tool name is missing or not snake_case" };
   if (existing.has(name)) return { ok: false, reason: `the tool name ${name} is already in this server` };
+  if (name !== rawName) {
+    const namePattern = new RegExp(`(\\bname\\s*:\\s*)(["'\`])${escapeRegExp(rawName)}\\2`);
+    text = text.slice(0, defineIndex) + afterDefine.replace(namePattern, `$1"${name}"`);
+  }
   const descMatch = text.match(/\bdescription\s*:\s*(?:"((?:[^"\\]|\\.){10,})"|'((?:[^'\\]|\\.){10,})'|`((?:[^`\\]|\\.){10,})`)/s);
   const description = (descMatch?.[1] ?? descMatch?.[2] ?? descMatch?.[3] ?? "").replace(/\\(["'`\\])/g, "$1").trim();
   if (description.length < 80) return { ok: false, reason: "the tool description is shorter than 80 characters" };
@@ -116,6 +302,57 @@ export function parseCandidate(content: string, existing: Set<string>): { ok: tr
   const title = (titleMatch?.[1] ?? titleCase(name)).trim() || titleCase(name);
   const kind = /destructiveHint\s*:\s*true/.test(text) ? "destructive" : /readOnlyHint\s*:\s*true/.test(text) ? "read" : "write";
   return { ok: true, value: { name, title, description, kind, source: text.endsWith("\n") ? text : `${text}\n` } };
+}
+
+/**
+ * Accepts the shapes a real model sends: a clean or prose-wrapped file, a fenced block,
+ * a complete file whose first line is not an import, and multi-file patches.
+ */
+export function parseCandidate(content: string, existing: Set<string>): ParseResult {
+  const text = (content ?? "").replace(/\r\n?/g, "\n").replace(/^\uFEFF/, "");
+  const candidates: string[] = [];
+  const add = (value: string | null): void => {
+    const trimmed = value?.trim();
+    if (trimmed && !candidates.includes(trimmed)) candidates.push(trimmed);
+  };
+
+  for (const patchFile of extractPatchCandidates(text)) add(patchFile);
+
+  const blocks = extractFencedBlocks(text);
+  for (const block of blocks) {
+    add(block);
+    add(extractSourceRegion(block));
+    for (const patchFile of extractPatchCandidates(block)) add(patchFile);
+  }
+  add(extractSourceRegion(text));
+
+  if (candidates.length === 0) return { ok: false, reason: "the reply did not contain a complete tool file" };
+  let firstReason = "";
+  let toolReason = "";
+  for (const candidate of candidates) {
+    const result = validateCandidate(candidate, existing);
+    if (result.ok) return result;
+    if (!firstReason) firstReason = result.reason;
+    if (!toolReason && /defineTool\s*\(/.test(candidate)) toolReason = result.reason;
+  }
+  return { ok: false, reason: toolReason || firstReason || "the reply did not contain a complete tool file" };
+}
+
+export function buildAddToolRetryPrompt(reason: string, failedReply: string): string {
+  const normalized = (failedReply ?? "").replace(/\r\n?/g, "\n");
+  const quoted = normalized.length <= 12_000 ? normalized : `${normalized.slice(0, 8_000)}\n... (truncated) ...\n${normalized.slice(-3_000)}`;
+  return [
+    `Your previous reply could not be used: ${reason}.`,
+    "",
+    "The failed text you sent back was:",
+    "<<<PREVIOUS_REPLY",
+    quoted,
+    "PREVIOUS_REPLY>>>",
+    "",
+    "Fix that problem and send the complete tool file again. The old files have not been changed.",
+    "",
+    ADD_TOOL_FORMAT,
+  ].join("\n");
 }
 
 export function toolNeedsKey(source: string, secretName: string): boolean {
@@ -205,5 +442,7 @@ AUTH: secret ${auth.secretName} sent in the "${auth.header}" header (scheme ${au
 
 ${context}
 
-Write the new tool file now in one fenced code block. Use a unique snake_case name that is not in the existing tools.`;
+Write the new tool file now. Use a unique snake_case name that is not in the existing tools.
+
+${ADD_TOOL_FORMAT}`;
 }

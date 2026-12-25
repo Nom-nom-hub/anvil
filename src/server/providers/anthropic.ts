@@ -1,9 +1,7 @@
-import { ModelCallGuard, formatWait, modelIdleMs, providerHttpError, sseData } from "./stream.js";
+import { errorDetail, providerHttpError, sseData } from "./stream.js";
 import { ProviderError, type ChatMessage, type ChatRequest, type ChatResponse, type Provider, type TestResult, type ToolCall } from "./types.js";
 
 const ANTHROPIC_VERSION = "2023-06-01";
-const LIST_MODELS_TIMEOUT_MS = 30_000;
-const TEST_CONNECTION_TIMEOUT_MS = 180_000;
 
 interface AnthropicBlock {
   type: string;
@@ -87,9 +85,9 @@ export class AnthropicProvider implements Provider {
   async listModels(): Promise<string[]> {
     let response: Response;
     try {
-      response = await fetch(`${this.root()}/v1/models?limit=100`, { headers: { ...this.headers(), accept: "application/json" }, signal: AbortSignal.timeout(LIST_MODELS_TIMEOUT_MS) });
+      response = await fetch(`${this.root()}/v1/models?limit=100`, { headers: { ...this.headers(), accept: "application/json" } });
     } catch (error) {
-      throw this.unreachable(error, LIST_MODELS_TIMEOUT_MS);
+      throw this.unreachable(error, true);
     }
     if (!response.ok) throw await providerHttpError("Model list", response, this.apiKey);
     const json = (await response.json()) as { data?: Array<{ id?: string }> };
@@ -105,7 +103,6 @@ export class AnthropicProvider implements Provider {
         messages: [{ role: "user", content: "Reply with the single word: OK" }],
         maxTokens: 16,
         temperature: 0,
-        signal: AbortSignal.timeout(TEST_CONNECTION_TIMEOUT_MS),
       });
       const reply = result.content.trim().replace(/\s+/g, " ").slice(0, 40);
       return { ok: true, latencyMs: Date.now() - started, detail: reply ? `Model replied "${reply}"` : "Model replied." };
@@ -114,24 +111,20 @@ export class AnthropicProvider implements Provider {
     }
   }
 
-  private unreachable(error: unknown, timeoutMs: number): ProviderError {
+  private unreachable(error: unknown, list = false): ProviderError {
     if (error instanceof ProviderError) return error;
-    if (error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError")) {
-      return new ProviderError(`Anthropic did not answer within ${Math.round(timeoutMs / 1000)}s.`);
-    }
-    return new ProviderError(`Could not reach Anthropic at ${this.baseUrl}. Check your network connection.`);
+    const detail = errorDetail(error);
+    const action = list ? `Could not list models from Anthropic at ${this.baseUrl}` : `Could not reach Anthropic at ${this.baseUrl}`;
+    return new ProviderError(`${action}${detail ? ` (${detail})` : ""}. Check your network connection.`);
   }
 
-  /** Plain message for a failed chat call: timeout, cancel, connect failure or broken stream. */
-  private chatError(error: unknown, guard: ModelCallGuard, parent: AbortSignal | undefined, phase: "connect" | "reply"): ProviderError {
+  /** Plain message for a failed chat call: cancel, connect failure or broken stream. */
+  private chatError(error: unknown, parent: AbortSignal | undefined, phase: "connect" | "reply"): ProviderError {
     if (error instanceof ProviderError) return error;
-    if (guard.timedOut) {
-      return new ProviderError(`Anthropic sent nothing for ${formatWait(guard.idleMs)}, so Anvil stopped waiting. Check that the model is reachable, then try again.`);
-    }
     if (parent?.aborted) return new ProviderError("The Anthropic model call was cancelled.");
-    const message = error instanceof Error ? error.message : String(error);
-    if (phase === "connect") return this.unreachable(error, guard.idleMs);
-    return new ProviderError(`The Anthropic reply stopped before it finished: ${message.slice(0, 200)}`);
+    const message = errorDetail(error);
+    if (phase === "connect") return this.unreachable(error);
+    return new ProviderError(`The Anthropic reply stopped before it finished: ${message}`);
   }
 
   async chat(request: ChatRequest): Promise<ChatResponse> {
@@ -148,21 +141,18 @@ export class AnthropicProvider implements Provider {
     }
     if (request.temperature !== undefined) body.temperature = request.temperature;
 
-    const guard = new ModelCallGuard(modelIdleMs(), request.signal);
     let response: Response;
     try {
       response = await fetch(`${this.root()}/v1/messages`, {
         method: "POST",
         headers: { ...this.headers(), accept: "text/event-stream" },
         body: JSON.stringify(body),
-        signal: guard.signal,
+        signal: request.signal,
       });
     } catch (error) {
-      guard.clear();
-      throw this.chatError(error, guard, request.signal, "connect");
+      throw this.chatError(error, request.signal, "connect");
     }
     if (!response.ok) {
-      guard.clear();
       throw await providerHttpError("Anthropic chat", response, this.apiKey);
     }
 
@@ -172,7 +162,11 @@ export class AnthropicProvider implements Provider {
 
     try {
       for await (const data of sseData(response)) {
-        guard.touch();
+        if (request.signal?.aborted) {
+          const abort = new Error("Aborted");
+          abort.name = "AbortError";
+          throw abort;
+        }
         let event: AnthropicEvent;
         try {
           event = JSON.parse(data) as AnthropicEvent;
@@ -198,9 +192,7 @@ export class AnthropicProvider implements Provider {
         }
       }
     } catch (error) {
-      throw this.chatError(error, guard, request.signal, "reply");
-    } finally {
-      guard.clear();
+      throw this.chatError(error, request.signal, "reply");
     }
 
     const toolCalls: ToolCall[] = [...toolBlocks.entries()]

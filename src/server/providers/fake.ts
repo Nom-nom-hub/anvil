@@ -35,7 +35,17 @@ export class FakeProvider implements Provider {
 
   async chat(request: ChatRequest): Promise<ChatResponse> {
     this.calls.push(request);
+    if (request.signal?.aborted) {
+      const error = new Error("The model call was cancelled.");
+      error.name = "AbortError";
+      throw error;
+    }
     const response = await this.handler(request, this.calls.length - 1);
+    if (request.signal?.aborted) {
+      const error = new Error("The model call was cancelled.");
+      error.name = "AbortError";
+      throw error;
+    }
     if (request.onDelta && response.content) request.onDelta(response.content);
     return response;
   }

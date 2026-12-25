@@ -166,6 +166,7 @@ describe("untrusted tool output guard", () => {
         modelError: null,
         onPickModel: noop,
         onBuild: noop,
+        onStop: noop,
         onGo: noop,
       }),
     );
