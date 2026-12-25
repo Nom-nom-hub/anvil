@@ -1,3 +1,13 @@
+/* v0.2.5 additions: heal rows on Servers and the untrusted-output chip. */
+.untrusted-chip{font-size:9.5px;font-weight:600;letter-spacing:.02em;padding:1px 6px;border-radius:3px;color:var(--amber);background:var(--amber-soft);border:1px solid rgba(245,181,68,.3);white-space:nowrap;margin-left:6px}
+.heal-row td{padding:0 15px 10px;background:rgba(255,255,255,.012)}
+.heal-box{display:flex;flex-direction:column;gap:5px;padding:8px 10px;border:1px solid var(--border);border-radius:7px;background:#0a0c0e;font-size:12px}
+.heal-line{display:flex;align-items:center;gap:8px;flex-wrap:wrap;color:var(--muted);line-height:1.45}
+.heal-line.ok{color:var(--green)}
+.heal-line.warn{color:var(--amber)}
+.heal-line.bad{color:var(--red)}
+.heal-line .btn{margin-left:auto}
+.heal-line .untrusted-chip{margin-left:0}
 /* v0.2.4 additions: one-line build status, update bar, and the dropdown pickers. */
 .model-row > div > span{font-size:11px;color:var(--dim);display:block}
 .model-pick{min-width:0;flex:1}
