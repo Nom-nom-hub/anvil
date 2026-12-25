@@ -237,7 +237,7 @@ describe("end-to-end build with a scripted provider (real install, build, tests,
 
   it("shows all 3 failed attempts in the feed when the model never fixes the build", async () => {
     const provider = createScriptedBuilder({ alwaysBroken: true });
-    const { buildId } = buildManager.start({ brief: BRIEF }, { provider, model: "fake-builder", providerId: "ollama-local", provider: "ollama-local" as never, label: "Ollama local" } as never);
+    const { buildId } = buildManager.start({ brief: BRIEF }, { provider, model: "fake-builder", providerId: "ollama-local", label: "Ollama local" });
     const done = await waitForDone(buildId);
     const view = buildManager.get(buildId);
 
