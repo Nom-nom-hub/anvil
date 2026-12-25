@@ -8,7 +8,7 @@ import { callMcpTool, listMcpTools } from "./mcp.js";
 import { clearProviderKey, listProviderModels, publicConfig, saveModelConfig, testProviderConnection } from "./model-config.js";
 import { requestShutdown } from "./lifecycle.js";
 import { anvilHome, serversDir } from "./paths.js";
-import { getServer, listServers, resolveProjectDir, updateServerAfterTest } from "./projects.js";
+import { deleteServer, getServer, listServers, resolveProjectDir, updateServerAfterTest } from "./projects.js";
 import { PROVIDER_DEFS } from "./providers/index.js";
 import type { ProviderId } from "./providers/types.js";
 import { buildConnect, buildZip, dockerAvailable, dockerBuildImage, npmPack, releaseChecks } from "./ship.js";
@@ -178,10 +178,10 @@ async function handleApi(req: IncomingMessage, res: ServerResponse, url: URL): P
   }
 
   if (method === "POST" && pathname === "/api/build") {
-    const body = await readJsonBody(req);
+    // A brief can be very long; allow a large request body for it (up to 8 MB of JSON).
+    const body = await readJsonBody(req, 8_000_000);
     const brief = str(body.brief, "brief");
     if (brief.trim().length < 10) throw new HttpError(400, "Describe what the server should do first. Use at least 10 characters.");
-    if (brief.length > 8000) throw new HttpError(400, "The brief is too long. Keep it under 8000 characters.");
     const options = body.options && typeof body.options === "object" ? (body.options as { securityReview?: boolean }) : {};
     const started = buildManager.start({ brief, options });
     sendJson(res, 200, started);
@@ -215,6 +215,18 @@ async function handleApi(req: IncomingMessage, res: ServerResponse, url: URL): P
   const slug = serverMatch[1];
   const action = serverMatch[2] ?? "";
   const extra = serverMatch[3] ?? "";
+
+  // Delete a server: removes only <AnvilHome>/servers/<slug>. Never touches anything outside it.
+  if (method === "DELETE" && action === "" && extra === "") {
+    try {
+      deleteServer(slug);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Could not delete the server.";
+      throw new HttpError(message.startsWith("Server not found") ? 404 : 400, message);
+    }
+    sendJson(res, 200, { ok: true, slug });
+    return;
+  }
 
   if (method === "GET" && action === "") {
     const { dir, meta } = getServer(slug);
