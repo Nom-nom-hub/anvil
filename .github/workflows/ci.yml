@@ -44,7 +44,7 @@ jobs:
       - run: npm test
   release-windows:
     needs: test-windows
-    if: false
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: windows-latest
     timeout-minutes: 60
     permissions:
@@ -87,7 +87,7 @@ jobs:
             Write-Host "OK bundled: $rel"
           }
           $repoTemplates = (Resolve-Path "templates").Path
-          $repoTemplateFiles = @(Get-ChildItem $repoTemplates -Recurse -File -Force | ForEach-Object { $_.FullName.Substring($repoTemplates.Length + 1).Replace("\\", "/") })
+          $repoTemplateFiles = @(Get-ChildItem $repoTemplates -Recurse -File -Force | ForEach-Object { $_.FullName.Substring($repoTemplates.Length + 1).Replace("\", "/") })
           foreach ($rel in $repoTemplateFiles) {
             $path = Join-Path $server "templates" $rel
             if (-not (Test-Path -PathType Leaf $path)) { throw "Bundled server is missing template file: $path" }
