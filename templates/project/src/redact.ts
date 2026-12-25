@@ -32,3 +32,15 @@ export function redactString(input: string, secrets: Array<string | undefined | 
   }
   return output;
 }
+
+/** Removes secrets and token shapes from every string inside a JSON-like value. */
+export function redactValue(value: unknown, secrets: Array<string | undefined | null> = []): unknown {
+  if (typeof value === "string") return redactString(value, secrets);
+  if (Array.isArray(value)) return value.map((item) => redactValue(item, secrets));
+  if (value && typeof value === "object") {
+    const output: Record<string, unknown> = {};
+    for (const [key, item] of Object.entries(value)) output[key] = redactValue(item, secrets);
+    return output;
+  }
+  return value;
+}

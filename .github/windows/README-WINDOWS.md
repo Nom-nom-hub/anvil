@@ -1,4 +1,4 @@
-# Anvil for Windows (v0.3.1)
+# Anvil for Windows (v0.3.2)
 
 Anvil is a local desktop app that builds and verifies MCP servers with your own model API.
 Nothing is sent anywhere except the model provider you choose.
@@ -9,9 +9,9 @@ You do not need this zip to install Anvil. The release has the installers as sep
 
 | File | What it is |
 | --- | --- |
-| `Anvil-Setup.exe` | The Windows installer under a stable name. Same file as `Anvil_0.3.1_x64-setup.exe`. |
-| `Anvil_0.3.1_x64-setup.exe` | NSIS installer for Windows 10 and Windows 11 (x64). Installs for the current user and adds a Start menu entry. |
-| `Anvil_0.3.1_x64_en-US.msi` | MSI package for the same app, for managed or scripted installs. |
+| `Anvil-Setup.exe` | The Windows installer under a stable name. Same file as `Anvil_0.3.2_x64-setup.exe`. |
+| `Anvil_0.3.2_x64-setup.exe` | NSIS installer for Windows 10 and Windows 11 (x64). Installs for the current user and adds a Start menu entry. |
+| `Anvil_0.3.2_x64_en-US.msi` | MSI package for the same app, for managed or scripted installs. |
 | `anvil-windows.zip` | The NSIS installer, the MSI, a portable copy and this README. |
 
 The portable copy is `portable/Anvil.exe` plus `portable/server/`. Keep the `server` folder next to
@@ -23,7 +23,7 @@ choose **More info**, then **Run anyway**.
 
 ## Install and run
 
-1. Run `Anvil-Setup.exe` (or `Anvil_0.3.1_x64-setup.exe`) and follow the installer.
+1. Run `Anvil-Setup.exe` (or `Anvil_0.3.2_x64-setup.exe`) and follow the installer.
 2. Open **Anvil** from the Start menu.
 3. The window opens maximized, with the normal Windows title bar and no sidebar. A dark
    "Starting Anvil…" screen appears at once. The window then opens the app with one toolbar row
@@ -37,7 +37,7 @@ choose **More info**, then **Run anyway**.
    - **Ollama local**: install Ollama for Windows, run `ollama serve`, then press **Test connection**. It uses `http://127.0.0.1:11434` and needs no key.
    - **Ollama Cloud**: paste your API key from ollama.com, pick or type a model, then press **Test connection**. It uses `https://ollama.com/v1`.
    - **Anthropic, OpenAI, OpenRouter**: optional. Enter the base URL, key and model.
-6. Open **New server**, describe the server, and press **Build production server**. Long briefs are accepted up to the 8 MB request body limit.
+6. Open **New server**, describe the server, and press **Build production server**. Briefs over 8 MB work; the box accepts up to 32 MB of text, shows the live size and states the 32 MB limit in plain words.
 7. Watch the **live feed** while the build runs. It shows when the model is thinking or waiting, the model's text, every tool call, each file write as its own compact line with its path, and every command with its exit code and output. Every feed entry shows when it started and how long it took, with no blank durations.
 8. Open **What this build does** in the top toolbar to see each public-site claim with a **Working** or **Not yet** label and one line of what is true today.
 
@@ -49,6 +49,13 @@ downloads it if it is missing.
 ## In-app updates
 
 On launch, and when you press **Check for updates** on the Model API screen, Anvil asks GitHub for the latest release. If a newer version exists, a small bar under the toolbar says "Anvil <version> is ready" with the size and an **Update** button. Press **Update** to download the installer (you see a progress bar and can press **Cancel**). Anvil checks the file, runs it silently, closes, and opens the new version by itself. Your servers, models and keys stay in `%USERPROFILE%\Anvil` and in Windows Credential Manager. Anvil never installs an update unless you press **Update**.
+
+## What changed in v0.3.2
+
+- Every generated tool declares a strict zod output schema. The build writes it, `tools/list` returns it, the server returns matching `structuredContent`, and **Test this server** says whether each real reply fits its output schema.
+- Briefs over 8 MB work: the **New server** box accepts up to 32 MB of text, shows the live size and states the 32 MB limit next to the box.
+- The **What this build does** page marks both claims **Working**. No claim stays **Not yet**.
+- No other new server features. The existing pages, toolbar and dark look stay as they are.
 
 ## What changed in v0.3.1
 
@@ -141,7 +148,7 @@ The release notes list a SHA-256 checksum for each of the four Windows files. Ch
 
 ```powershell
 Get-FileHash .\Anvil-Setup.exe -Algorithm SHA256
-Get-FileHash .\Anvil_0.3.1_x64-setup.exe -Algorithm SHA256
-Get-FileHash .\Anvil_0.3.1_x64_en-US.msi -Algorithm SHA256
+Get-FileHash .\Anvil_0.3.2_x64-setup.exe -Algorithm SHA256
+Get-FileHash .\Anvil_0.3.2_x64_en-US.msi -Algorithm SHA256
 Get-FileHash .\anvil-windows.zip -Algorithm SHA256
 ```

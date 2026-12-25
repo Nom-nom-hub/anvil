@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ActivityEntry, BuildEvent, BuildMetrics, BuildStepState, FeedItem, McpTool, PackageData, PublicConfig, ServerMeta } from "./api";
 import { api, del, post } from "./api";
+import { BRIEF_LIMIT_BYTES, BRIEF_TOO_LARGE_NOTE, briefBytes } from "./brief";
 import { formatBytes, updatePercent, useUpdater } from "./updater";
 import { BuildScreen } from "./screens/BuildScreen";
 import { ConnectScreen } from "./screens/ConnectScreen";
@@ -256,6 +257,12 @@ export function App() {
     if (building) return;
     const text = brief.trim();
     const startedAt = Date.now();
+    if (briefBytes(brief) > BRIEF_LIMIT_BYTES) {
+      setBuildStatus("idle");
+      setBuildError(null);
+      setFeed([{ seq: 0, at: startedAt, kind: "log", level: "warn", title: "", text: BRIEF_TOO_LARGE_NOTE, durationMs: 0 }]);
+      return;
+    }
     if (text.length < 10) {
       setBuildStatus("idle");
       setBuildError(null);

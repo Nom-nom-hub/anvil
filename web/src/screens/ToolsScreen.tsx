@@ -411,7 +411,9 @@ export function ToolsScreen({ meta, tools, loading, error, onGo }: ToolsScreenPr
   }
 
   const contract = meta.tests?.suites.find((suite) => suite.key === "contract");
-  const strict = selected ? selected.inputSchema?.additionalProperties === false : false;
+  const strictInput = selected ? selected.inputSchema?.additionalProperties === false : false;
+  const strictOutput = selected ? selected.outputSchema?.additionalProperties === false : false;
+  const strict = strictInput && strictOutput;
 
   return (
     <section className="screen" id="scr-tools">
@@ -486,7 +488,9 @@ export function ToolsScreen({ meta, tools, loading, error, onGo }: ToolsScreenPr
               </h2>
               <p id="toolDesc">{selected.description}</p>
               <div className="kv">
-                <span className="pill" style={strict ? undefined : { color: "var(--amber)", borderColor: "rgba(245,181,68,.3)" }}>{strict ? "strict schema" : "schema not strict"}</span>
+                <span className="pill" style={strict ? undefined : { color: "var(--amber)", borderColor: "rgba(245,181,68,.3)" }}>
+                  {strict ? "strict input and output schemas" : !strictInput ? "input schema not strict" : "no strict output schema"}
+                </span>
                 {ANNOTATION_PILLS.filter(([key]) => selected.annotations?.[key] === true).map(([key, label]) => (
                   <span key={key} className="pill">{label}</span>
                 ))}
@@ -498,6 +502,7 @@ export function ToolsScreen({ meta, tools, loading, error, onGo }: ToolsScreenPr
                   name: selected.name,
                   ...(selected.title ? { title: selected.title } : {}),
                   inputSchema: selected.inputSchema,
+                  outputSchema: selected.outputSchema ?? null,
                   annotations: selected.annotations,
                 }}
               />

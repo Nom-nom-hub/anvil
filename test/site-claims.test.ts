@@ -22,14 +22,16 @@ describe("What this build does page", () => {
     expect(new Set(CLAIMS.map((claim) => claim.title)).size).toBe(CLAIMS.length);
   });
 
-  it("marks the two remaining gaps Not yet and the three closed gaps Working", () => {
+  it("marks the last two gaps Working too, so no claim stays Not yet", () => {
     const byTitle = new Map(CLAIMS.map((claim) => [claim.title, claim]));
-    expect(byTitle.get("Strict JSON schemas on inputs and outputs")?.label).toBe("Not yet");
-    expect(byTitle.get("Briefs of any length")?.label).toBe("Not yet");
+    expect(byTitle.get("Strict JSON schemas on inputs and outputs")?.label).toBe("Working");
+    expect(byTitle.get("Briefs of any length")?.label).toBe("Working");
+    expect(byTitle.get("Strict JSON schemas on inputs and outputs")?.line).toContain("output schema");
+    expect(byTitle.get("Briefs of any length")?.line).toContain("32 MB");
     expect(byTitle.get("Every file write with its path")?.label).toBe("Working");
     expect(byTitle.get("Time for each entry")?.label).toBe("Working");
     expect(byTitle.get("Checksums for each file")?.label).toBe("Working");
-    expect(CLAIMS.filter((claim) => claim.label === "Not yet")).toHaveLength(2);
+    expect(CLAIMS.filter((claim) => claim.label === "Not yet")).toHaveLength(0);
   });
 
   it("renders plain text with no table, tick boxes or icons", () => {
@@ -50,13 +52,13 @@ describe("What this build does page", () => {
     expect(app).toContain('label: "New server"');
   });
 
-  it("does not repeat the Not yet promises on the other app screens", () => {
+  it("does not repeat stale Not yet wording on the other app screens", () => {
     const screens = ["BuildScreen", "ConnectScreen", "ServersScreen", "ShipScreen", "TestsScreen", "ToolsScreen"].map((name) =>
       read(`web/src/screens/${name}.tsx`),
     );
     for (const text of screens) {
-      expect(text).not.toMatch(/output schema|schemas on every input and output/i);
-      expect(text).not.toMatch(/any length|each entry took|every file write|checksum/i);
+      expect(text).not.toMatch(/no output schema|refuses a request body over 8 MB|8000-character/i);
+      expect(text).not.toContain("Not yet");
     }
   });
 });

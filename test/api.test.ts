@@ -3,6 +3,8 @@ import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { startAnvilServer, type StartedServer } from "../src/server/index.js";
+import { BRIEF_TOO_LARGE_MESSAGE, MAX_BRIEF_BODY_BYTES, MAX_BRIEF_BYTES } from "../src/server/routes.js";
+import { BRIEF_LIMIT_BYTES } from "../web/src/brief.js";
 import { startStubLlm, type StubLlm } from "./support/stub-llm.js";
 
 const CLOUD_KEY = "api-test-cloud-key-123456";
@@ -144,6 +146,31 @@ describe("HTTP API", () => {
     expect(view.body.brief.length).toBe(longBrief.length);
     await readSseUntilDone(`/api/builds/${started.body.buildId}/events`);
   });
+
+  it("accepts a brief over 8 MB whole and starts the build", async () => {
+    const sentence = "Connect to the example API so an assistant can list records and read one record. ";
+    const bigBrief = sentence.repeat(Math.ceil(8_500_000 / sentence.length)).trim();
+    expect(Buffer.byteLength(bigBrief, "utf8")).toBeGreaterThan(8_500_000);
+    expect(Buffer.byteLength(bigBrief, "utf8")).toBeLessThanOrEqual(MAX_BRIEF_BYTES);
+    const started = await postJson<{ buildId: string }>("/api/build", { brief: bigBrief });
+    expect(started.status).toBe(200);
+    expect(started.body.buildId).toMatch(/^[0-9a-f-]{36}$/);
+    const view = await getJson<{ brief: string; status: string }>(`/api/builds/${started.body.buildId}`);
+    expect(view.body.brief).toBe(bigBrief);
+    expect(Buffer.byteLength(view.body.brief, "utf8")).toBe(Buffer.byteLength(bigBrief, "utf8"));
+    await readSseUntilDone(`/api/builds/${started.body.buildId}/events`, 20_000);
+  }, 30_000);
+
+  it("refuses a brief over the stated 32 MB limit with a plain message", async () => {
+    expect(MAX_BRIEF_BYTES).toBe(32_000_000);
+    expect(BRIEF_LIMIT_BYTES).toBe(MAX_BRIEF_BYTES);
+    expect(MAX_BRIEF_BODY_BYTES).toBeGreaterThan(MAX_BRIEF_BYTES);
+    const tooLong = "a".repeat(32_000_001);
+    const refused = await postJson<{ error: string }>("/api/build", { brief: tooLong });
+    expect(refused.status).toBe(413);
+    expect(refused.body.error).toBe(BRIEF_TOO_LARGE_MESSAGE);
+    expect(refused.body.error).toBe("The brief is too large. The limit is 32 MB.");
+  }, 30_000);
 
   it("streams real build events over SSE when the model gives an unusable spec", async () => {
     const chatCallsBefore = stub.requests.filter((item) => item.path === "/v1/chat/completions").length;

@@ -56,11 +56,25 @@ const inputSchema = z.strictObject({
   filter: z.record(z.string(), z.string()).optional().describe("Extra filters as JSON."),
 });
 
+const outputSchema = z.strictObject({
+  items: z.array(
+    z.strictObject({
+      id: z.string(),
+      email: z.string().nullable(),
+      name: z.string().nullable(),
+      status: z.string(),
+    }),
+  ),
+  count: z.number().int().min(0),
+  filter: z.strictObject({ tier: z.string() }).nullable(),
+});
+
 export default defineTool({
   name: "${TOOL_NAME}",
   title: "List customers",
   description: "List customers from the Fake API.",
   inputSchema,
+  outputSchema,
   exampleInput: { email: "ada@example.com" },
   annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
   timeoutMs: 10000,
@@ -75,8 +89,17 @@ export default defineTool({
         ...(args.active !== undefined ? { active: String(args.active) } : {}),
       },
     });
-    const items = Array.isArray(response?.data) ? response.data : [];
-    return { items, count: items.length, filter: args.filter ?? null };
+    const rawItems = Array.isArray(response?.data) ? response.data : [];
+    const items = rawItems.map((item) => {
+      const record = (item && typeof item === "object" ? item : {}) as Record<string, unknown>;
+      return {
+        id: typeof record.id === "string" ? record.id : "",
+        email: typeof record.email === "string" ? record.email : null,
+        name: typeof record.name === "string" ? record.name : null,
+        status: typeof record.status === "string" ? record.status : "unknown",
+      };
+    });
+    return { items, count: items.length, filter: args.filter && typeof args.filter.tier === "string" ? { tier: args.filter.tier } : null };
   },
 });
 `;

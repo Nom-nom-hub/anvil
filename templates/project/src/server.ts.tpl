@@ -20,6 +20,7 @@ export function createMcpServer(ctx: ToolContext = createContext()): McpServer {
         title: tool.title,
         description: tool.description,
         inputSchema: tool.inputSchema,
+        outputSchema: tool.outputSchema,
         annotations: tool.annotations,
       },
       // eslint-disable-next-line @typescript-eslint/no-explicit-any

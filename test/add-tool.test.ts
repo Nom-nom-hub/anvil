@@ -43,18 +43,36 @@ import { defineTool } from "../tool.js";
 
 const inputSchema = z.strictObject({ email: z.string().describe("Customer email address.") });
 
+const outputSchema = z.strictObject({
+  customers: z.array(
+    z.strictObject({
+      id: z.string(),
+      email: z.string().nullable(),
+      name: z.string().nullable(),
+      status: z.string(),
+    }),
+  ),
+});
+
 export default defineTool({
   name: "${TOOL_NAME}",
   title: "List customers",
   description: "List customers from the Fake API so an assistant can find a customer by email address. Returns id, email, name and status for each customer.",
   inputSchema,
+  outputSchema,
   exampleInput: { email: "ada@example.com" },
   annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
   timeoutMs: 10000,
   retries: 0,
   async handler(args, ctx) {
-    const response = await ctx.request<{ data?: Array<Record<string, unknown>> }>({ method: "GET", path: "/v1/customers", query: { email: args.email }, secret: "${API_KEY_NAME}" });
-    return { customers: response?.data ?? [] };
+    const response = await ctx.request<{ data?: Array<{ id?: string; email?: string | null; name?: string | null; status?: string }> }>({ method: "GET", path: "/v1/customers", query: { email: args.email }, secret: "${API_KEY_NAME}" });
+    const customers = (response?.data ?? []).map((customer) => ({
+      id: customer.id ?? "",
+      email: customer.email ?? null,
+      name: customer.name ?? null,
+      status: customer.status ?? "unknown",
+    }));
+    return { customers };
   },
 });
 `;
@@ -64,11 +82,17 @@ import { defineTool } from "../tool.js";
 
 const inputSchema = z.strictObject({ text: z.string().describe("Text to count.") });
 
+const outputSchema = z.strictObject({
+  words: z.number().int().min(0),
+  characters: z.number().int().min(0),
+});
+
 export default defineTool({
   name: "count_words",
   title: "Count words",
   description: "Count the words in a text string for an assistant. Use this when the user wants a quick word count. Returns the number of words and characters. Works locally and needs no key.",
   inputSchema,
+  outputSchema,
   exampleInput: { text: "one two three" },
   annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   timeoutMs: 10000,
@@ -85,11 +109,17 @@ import { defineTool } from "../tool.js";
 
 const inputSchema = z.strictObject({ city: z.string().describe("City name.") });
 
+const outputSchema = z.strictObject({
+  temperature: z.number().nullable(),
+  conditions: z.string().nullable(),
+});
+
 export default defineTool({
   name: "fetch_weather",
   title: "Fetch weather",
   description: "Look up the current weather for a city in the existing server API. Use this when the user asks for weather. Returns temperature and conditions for one city. Needs the saved API key.",
   inputSchema,
+  outputSchema,
   exampleInput: { city: "Paris" },
   annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
   timeoutMs: 10000,
@@ -102,6 +132,7 @@ export default defineTool({
 `;
 
 const BROKEN_TOOL = LOCAL_TOOL.replace("return { words: words.length, characters: args.text.length };", 'const bad: number = "oops"; return { bad };');
+const NO_OUTPUT_TOOL = LOCAL_TOOL.replace("const outputSchema = z.strictObject({\n  words: z.number().int().min(0),\n  characters: z.number().int().min(0),\n});\n\n", "").replace("  outputSchema,\n", "");
 const CRASH_TOOL = LOCAL_TOOL.replace('import { defineTool } from "../tool.js";', 'import { defineTool } from "../tool.js";\nthrow new Error("boom at load");');
 const CALL_FAIL_TOOL = LOCAL_TOOL.replace("return { words: words.length, characters: args.text.length };", 'throw new Error("call failed on purpose");');
 
@@ -291,6 +322,7 @@ describe("Add a tool", () => {
     expect(prompt).toContain("RUNTIME HELPERS");
     expect(prompt).toContain("FILE TREE");
     expect(prompt).toContain("src/tools/list_customers.ts");
+    expect(prompt).toContain("outputSchema");
 
     const saved = await postAdd("add-local", "save", {});
     expect(saved.status, JSON.stringify(saved.body)).toBe(200);
@@ -391,6 +423,14 @@ describe("Add a tool", () => {
     expect(invalid.body.last?.ok).toBe(false);
     expect(invalid.body.last?.line).toContain("did not return a usable new tool file");
     expect(invalid.body.last?.line).toContain("old files were kept");
+    expect(snapshotTree(dir)).toEqual(beforeTree);
+
+    modelReply = fenced(NO_OUTPUT_TOOL);
+    const noSchema = await postAdd("add-bad", "", { sentence: "count words in a short text" });
+    expect(noSchema.status).toBe(200);
+    expect(noSchema.body.pending).toBeNull();
+    expect(noSchema.body.last?.ok).toBe(false);
+    expect(noSchema.body.last?.line).toContain("no strict zod output schema");
     expect(snapshotTree(dir)).toEqual(beforeTree);
   });
 

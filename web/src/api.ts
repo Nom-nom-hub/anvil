@@ -100,6 +100,7 @@ export interface McpTool {
   title?: string;
   description?: string;
   inputSchema: Record<string, unknown>;
+  outputSchema?: Record<string, unknown> | null;
   annotations: Record<string, unknown>;
 }
 
@@ -121,6 +122,7 @@ export interface InspectOutcome {
   isError: boolean;
   text: string;
   json?: unknown;
+  structuredContent?: Record<string, unknown>;
   durationMs: number;
   calledAt: string;
   untrusted?: boolean;
@@ -178,6 +180,7 @@ export interface ServerTestToolResult {
   input: Record<string, unknown> | null;
   missingKey?: string;
   missingInput?: string[];
+  schemaFit?: "fits" | "mismatch" | "missing" | null;
 }
 
 export interface ServerTestResult {

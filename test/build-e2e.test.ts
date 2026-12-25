@@ -151,6 +151,15 @@ describe("end-to-end build with a scripted provider (real install, build, tests,
     const tools = await listMcpTools(dir);
     expect(tools.map((tool) => tool.name)).toEqual(STRIPE_SPEC.tools.map((tool) => tool.name));
     expect(tools[0]?.inputSchema.additionalProperties).toBe(false);
+    const outputSchema = tools[0]?.outputSchema as {
+      additionalProperties?: boolean;
+      required?: string[];
+      properties?: { items?: { items?: { additionalProperties?: boolean } } };
+    } | null | undefined;
+    expect(outputSchema?.additionalProperties).toBe(false);
+    expect(outputSchema?.required).toEqual(expect.arrayContaining(["items", "count"]));
+    expect(outputSchema?.properties?.items?.items?.additionalProperties).toBe(false);
+    expect(fs.readFileSync(path.join(dir, "docs", "tools.md"), "utf8")).toContain("Output schema (JSON Schema, strict):");
     expect(tools[0]?.annotations).toMatchObject({ readOnlyHint: true, destructiveHint: false });
     expect(tools[3]?.annotations).toMatchObject({ readOnlyHint: false, destructiveHint: true });
     expect(tools[3]?.inputSchema.required).toContain("confirm");
@@ -160,6 +169,8 @@ describe("end-to-end build with a scripted provider (real install, build, tests,
     const called = await callMcpTool(dir, "list_customers", { email: "ada@example.com", limit: 2 }, { env: secretEnv });
     expect(called.isError, called.text).toBe(false);
     expect(called.json).toMatchObject({ ok: true, data: { count: 1 } });
+    expect(called.structuredContent).toMatchObject({ count: 1 });
+    expect(called.structuredContent).toEqual((called.json as { ok: true; data: unknown }).data);
     expect(apiHits).toContain("GET /v1/list_customers?email=ada%40example.com&limit=2");
 
     // Without a secret the generated server returns its typed error, not a crash.

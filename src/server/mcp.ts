@@ -8,6 +8,7 @@ export interface McpToolInfo {
   title?: string;
   description?: string;
   inputSchema: Record<string, unknown>;
+  outputSchema: Record<string, unknown> | null;
   annotations: Record<string, unknown>;
 }
 
@@ -16,6 +17,7 @@ export interface McpCallOutcome {
   isError: boolean;
   text: string;
   json: unknown;
+  structuredContent?: Record<string, unknown>;
   durationMs: number;
 }
 
@@ -71,6 +73,7 @@ export async function listMcpTools(projectDir: string, options: McpClientOptions
       title: tool.title,
       description: tool.description,
       inputSchema: (tool.inputSchema ?? {}) as Record<string, unknown>,
+      outputSchema: (tool.outputSchema ?? null) as Record<string, unknown> | null,
       annotations: (tool.annotations ?? {}) as Record<string, unknown>,
     }));
   });
@@ -92,6 +95,10 @@ export async function callMcpTool(projectDir: string, name: string, args: unknow
     } catch {
       json = undefined;
     }
-    return { ok: !raw.isError, isError: Boolean(raw.isError), text, json, durationMs: Date.now() - started };
+    const structuredContent =
+      raw.structuredContent && typeof raw.structuredContent === "object" && !Array.isArray(raw.structuredContent)
+        ? (raw.structuredContent as Record<string, unknown>)
+        : undefined;
+    return { ok: !raw.isError, isError: Boolean(raw.isError), text, json, ...(structuredContent ? { structuredContent } : {}), durationMs: Date.now() - started };
   });
 }

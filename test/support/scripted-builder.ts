@@ -131,18 +131,40 @@ const inputSchema = z.strictObject({
 ${schemaFields}
 });
 
+const outputSchema = z.strictObject({
+  items: z.array(
+    z.strictObject({
+      id: z.string(),
+      email: z.string().nullable(),
+      name: z.string().nullable(),
+      status: z.string(),
+    }),
+  ),
+  count: z.number().int().min(0),
+});
+
 export default defineTool({
   name: ${JSON.stringify(tool.name)},
   title: ${JSON.stringify(tool.title)},
   description: ${JSON.stringify(tool.description)},
   inputSchema,
+  outputSchema,
   exampleInput: ${JSON.stringify(example)},
   annotations: ${JSON.stringify(annotations)},
   timeoutMs: ${tool.timeoutMs},
   retries: ${tool.retries},
   async handler(args, ctx) {${brokenLine}
 ${request}
-    const items = Array.isArray(response?.data) ? response.data : [];
+    const rawItems = Array.isArray(response?.data) ? response.data : [];
+    const items = rawItems.map((item) => {
+      const record = (item && typeof item === "object" ? item : {}) as Record<string, unknown>;
+      return {
+        id: typeof record.id === "string" ? record.id : "",
+        email: typeof record.email === "string" ? record.email : null,
+        name: typeof record.name === "string" ? record.name : null,
+        status: typeof record.status === "string" ? record.status : "unknown",
+      };
+    });
     return { items, count: items.length };
   },
 });

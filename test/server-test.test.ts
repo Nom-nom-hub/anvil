@@ -22,6 +22,7 @@ const MISSING_SLUG = "missing-key-demo";
 const FAIL_SLUG = "failing-demo";
 const STOP_SLUG = "stop-demo";
 const HANG_SLUG = "hang-demo";
+const SCHEMA_SLUG = "schema-demo";
 const PASS_KEY_NAME = "PASS_API_KEY";
 const PASS_KEY_VALUE = "sk_live_pass_test_key_123456789";
 const FAIL_KEY_NAME = "FAIL_API_KEY";
@@ -167,6 +168,81 @@ function writeStopFixture(): string {
   return dir;
 }
 
+const RAW_SCHEMA_SERVER = `import { Server } from "@modelcontextprotocol/sdk/server/index.js";
+import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
+import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
+
+const server = new Server({ name: "schema-demo", version: "1.0.0" }, { capabilities: { tools: {} } });
+const inputSchema = { type: "object", properties: {}, additionalProperties: false };
+const annotations = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false };
+server.setRequestHandler(ListToolsRequestSchema, async () => ({
+  tools: [
+    {
+      name: "mismatch_tool",
+      description: "Answer with a reply that does not fit the declared output schema.",
+      inputSchema,
+      outputSchema: {
+        type: "object",
+        properties: { count: { type: "integer" }, label: { type: "string" } },
+        required: ["count", "label"],
+        additionalProperties: false,
+      },
+      annotations,
+    },
+    {
+      name: "missing_schema_tool",
+      description: "Answer without declaring an output schema.",
+      inputSchema,
+      annotations,
+    },
+  ],
+}));
+server.setRequestHandler(CallToolRequestSchema, async (request) => {
+  if (request.params.name === "mismatch_tool") {
+    const data = { count: "not a number", extra: true };
+    return { content: [{ type: "text", text: JSON.stringify({ ok: true, data }) }], structuredContent: data };
+  }
+  const data = { pong: true };
+  return { content: [{ type: "text", text: JSON.stringify({ ok: true, data }) }], structuredContent: data };
+});
+await server.connect(new StdioServerTransport());
+`;
+
+function writeRawSchemaFixture(): void {
+  const dir = path.join(home, "servers", SCHEMA_SLUG);
+  const spec = specFor(SCHEMA_SLUG, "LOCAL_NO_KEY", ["mismatch_tool", "missing_schema_tool"], true);
+  fixtureDirs.push(dir);
+  fs.mkdirSync(path.join(dir, ".anvil"), { recursive: true });
+  fs.mkdirSync(path.join(dir, "dist"), { recursive: true });
+  fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify({ name: spec.packageName, version: "1.0.0", type: "module" }, null, 2), "utf8");
+  fs.writeFileSync(path.join(dir, "dist", "server.js"), RAW_SCHEMA_SERVER, "utf8");
+  fs.symlinkSync(path.join(repoRoot, "node_modules"), path.join(dir, "node_modules"), process.platform === "win32" ? "junction" : "dir");
+  const now = new Date().toISOString();
+  const meta: ServerMeta = {
+    slug: SCHEMA_SLUG,
+    packageName: spec.packageName,
+    displayName: spec.displayName,
+    description: spec.description,
+    brief: "Raw output schema fixture.",
+    status: "ready",
+    provider: "ollama-local",
+    providerLabel: "Ollama local",
+    model: "fake-builder",
+    createdAt: now,
+    lastBuildAt: now,
+    durationMs: 1,
+    tools: ["mismatch_tool", "missing_schema_tool"],
+    tests: null,
+    testsRanAt: null,
+    buildAttempts: 1,
+    security: { findings: [], scannedFiles: 0 },
+    spec,
+    files: ["dist/server.js", "package.json"],
+    secretName: "LOCAL_NO_KEY",
+  };
+  writeMeta(dir, meta);
+}
+
 async function runRoute(slug: string): Promise<{ status: number; text: string; result: ServerTestResult }> {
   const response = await fetch(`${base}/api/servers/${slug}/test`, {
     method: "POST",
@@ -211,12 +287,14 @@ const PASS_TOOLS: Record<string, string> = {
 import { defineTool } from "../tool.js";
 
 const inputSchema = z.strictObject({ city: z.string().min(1).describe("City name.") });
+const outputSchema = z.strictObject({ city: z.string(), temperature: z.number().nullable() });
 
 export default defineTool({
   name: "get_weather",
   title: "Get weather",
   description: "Look up a city's current weather from the Fake API. Returns the city and temperature.",
   inputSchema,
+  outputSchema,
   exampleInput: { city: "Paris" },
   annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
   timeoutMs: 10000,
@@ -239,12 +317,14 @@ const inputSchema = z.strictObject({
   count: z.number().int().min(2).describe("How many items to count."),
   label: z.string().min(3).optional().describe("Optional label."),
 });
+const outputSchema = z.strictObject({ count: z.number().int().min(0), label: z.string().nullable() });
 
 export default defineTool({
   name: "count_items",
   title: "Count items",
   description: "Return the requested count for the Test this server fixture without calling an API.",
   inputSchema,
+  outputSchema,
   exampleInput: undefined as unknown as Record<string, unknown>,
   annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   timeoutMs: 10000,
@@ -258,12 +338,14 @@ export default defineTool({
 import { defineTool } from "../tool.js";
 
 const inputSchema = z.strictObject({});
+const outputSchema = z.strictObject({ pong: z.boolean() });
 
 export default defineTool({
   name: "ping",
   title: "Ping",
   description: "Answer pong locally without calling an API or needing a key.",
   inputSchema,
+  outputSchema,
   exampleInput: {},
   annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   timeoutMs: 10000,
@@ -280,12 +362,14 @@ const MISSING_TOOLS: Record<string, string> = {
 import { defineTool } from "../tool.js";
 
 const inputSchema = z.strictObject({ city: z.string().min(1).describe("City name.") });
+const outputSchema = z.strictObject({ ok: z.boolean() });
 
 export default defineTool({
   name: "needs_api",
   title: "Needs API",
   description: "Call the Fake API with a key that is not saved, to test the missing key line.",
   inputSchema,
+  outputSchema,
   exampleInput: { city: "Paris" },
   annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
   timeoutMs: 10000,
@@ -297,7 +381,7 @@ export default defineTool({
       query: { city: args.city },
       secret: "${MISSING_KEY_NAME}",
     });
-    return response.data ?? null;
+    return { ok: response.data !== undefined };
   },
 });
 `,
@@ -308,12 +392,14 @@ const FAIL_TOOLS: Record<string, string> = {
 import { defineTool } from "../tool.js";
 
 const inputSchema = z.strictObject({ city: z.string().min(1).describe("City name.") });
+const outputSchema = z.strictObject({ ok: z.boolean() });
 
 export default defineTool({
   name: "always_fails",
   title: "Always fails",
   description: "Call an API endpoint that rejects the request, to test one failed tool line.",
   inputSchema,
+  outputSchema,
   exampleInput: { city: "Nowhere" },
   annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
   timeoutMs: 10000,
@@ -325,7 +411,7 @@ export default defineTool({
       query: { city: args.city },
       secret: "${FAIL_KEY_NAME}",
     });
-    return response.data ?? null;
+    return { ok: response.data !== undefined };
   },
 });
 `,
@@ -335,12 +421,14 @@ import { defineTool } from "../tool.js";
 const inputSchema = z.strictObject({
   date: z.string().regex(/^\\d{4}-\\d{2}-\\d{2}$/).describe("Date in YYYY-MM-DD form."),
 });
+const outputSchema = z.strictObject({ date: z.string() });
 
 export default defineTool({
   name: "needs_input",
   title: "Needs input",
   description: "Require a patterned date input and no example input, so the sample test must skip it.",
   inputSchema,
+  outputSchema,
   exampleInput: undefined as unknown as Record<string, unknown>,
   annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   timeoutMs: 10000,
@@ -357,12 +445,14 @@ const HANG_TOOLS: Record<string, string> = {
 import { defineTool } from "../tool.js";
 
 const inputSchema = z.strictObject({});
+const outputSchema = z.strictObject({ never: z.boolean() });
 
 export default defineTool({
   name: "hang_forever",
   title: "Hang forever",
   description: "Never answer a tools/call request, to test the 60 second deadline and process cleanup.",
   inputSchema,
+  outputSchema,
   exampleInput: {},
   annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   timeoutMs: 10000,
@@ -420,6 +510,7 @@ beforeAll(async () => {
   await buildFixture(FAIL_SLUG, specFor(FAIL_SLUG, FAIL_KEY_NAME, ["always_fails", "needs_input"]), FAIL_TOOLS);
   writeStopFixture();
   await buildFixture(HANG_SLUG, specFor(HANG_SLUG, "LOCAL_NO_KEY", ["hang_forever"], true), HANG_TOOLS);
+  writeRawSchemaFixture();
 
   app = await startAnvilServer({ port: 0, host: "127.0.0.1" });
   base = `http://127.0.0.1:${app.port}`;
@@ -504,6 +595,9 @@ describe("Test this server", () => {
 
     const weather = passResult.tools.find((tool) => tool.name === "get_weather");
     expect(weather?.status).toBe("passed");
+    expect(weather?.schemaFit).toBe("fits");
+    expect(weather?.line).toContain("fits its output schema");
+    expect(weather?.line).not.toContain("\n");
     expect(weather?.inputSource).toBe("example");
     expect(weather?.input).toEqual({ city: "Paris" });
     const counted = passResult.tools.find((tool) => tool.name === "count_items");
@@ -521,6 +615,7 @@ describe("Test this server", () => {
     expect(passResult.detailsText).toContain("Env block: PASS_API_KEY=********");
     expect(passResult.detailsText).toContain("Command: node");
     expect(passResult.detailsText).toContain("Server output:");
+    expect(passResult.detailsText).toContain("output schema: reply fits");
     // The fixture server printed its real key to stderr; details must mask it.
     expect(passResult.detailsText).toContain("debug env value: ********");
     expect(passResult.detailsText).not.toContain(PASS_KEY_VALUE);
@@ -595,6 +690,26 @@ describe("Test this server", () => {
     await expectProcessGone(pidFiles[FAIL_SLUG]!);
   });
 
+  it("says whether each real reply fits its declared output schema", async () => {
+    const response = await runRoute(SCHEMA_SLUG);
+    const result = response.result;
+    expect(response.status).toBe(200);
+    expect(result.handshake).toBe("ok");
+    expect(result.status).toBe("failed");
+    expect(result.summary).toBe("2 tools, 2 answered");
+    const mismatch = result.tools.find((tool) => tool.name === "mismatch_tool");
+    expect(mismatch?.status).toBe("failed");
+    expect(mismatch?.schemaFit).toBe("mismatch");
+    expect(mismatch?.line).toContain("the reply does not fit its output schema");
+    expect(mismatch?.line).not.toContain("\n");
+    const missing = result.tools.find((tool) => tool.name === "missing_schema_tool");
+    expect(missing?.status).toBe("failed");
+    expect(missing?.schemaFit).toBe("missing");
+    expect(missing?.line).toContain("the tool has no output schema");
+    expect(result.detailsText).toContain("output schema: reply does not fit");
+    expect(result.detailsText).toContain("output schema: missing");
+  });
+
   it("stops a hanging tool at the deadline, says so in one plain line and leaves no process behind", async () => {
     expect(SERVER_TEST_TIMEOUT_MS).toBe(60_000);
     const result = await testServer(HANG_SLUG, { timeoutMs: 1_000 });
@@ -649,6 +764,7 @@ describe("Test this server", () => {
     expect(closedPanel).toContain("3 tools, 3 answered");
     expect(closedPanel).toContain("Keys passed in the env block: PASS_API_KEY=********.");
     expect(closedPanel).toContain("✓");
+    expect(closedPanel).toContain("fits its output schema");
     expect(closedPanel).toContain("Show details");
     expect(closedPanel).toContain("Copy details");
     expect(closedPanel).toContain('aria-expanded="false"');

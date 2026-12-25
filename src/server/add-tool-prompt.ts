@@ -14,12 +14,13 @@ FILE RULES (TypeScript strict, ESM, Node 22)
   Add one more import ONLY for a local file tool: import { readLocalFile } from "../local.js";
 - Never call fetch, read process.env, import node: modules directly, use child_process, exec, eval or new Function, and never hardcode a secret or a full URL.
 - Declare const inputSchema = z.strictObject({ ... }) with every input. No passthrough. Use .describe() on each field.
-- End with: export default defineTool({ name, title, description, inputSchema, exampleInput, annotations, timeoutMs, retries, async handler(args, ctx) { ... } });
+- Declare const outputSchema = z.strictObject({ ... }) with every field the handler returns. Use concrete types only: z.string(), z.number().int(), z.boolean(), z.array(z.strictObject({...})) and z.strictObject({...}) for nested objects. Use .nullable() when a field can be null. No z.any, z.unknown, z.record, .passthrough or loose typing. The handler return value must match outputSchema exactly: no extra keys and no missing keys.
+- End with: export default defineTool({ name, title, description, inputSchema, outputSchema, exampleInput, annotations, timeoutMs, retries, async handler(args, ctx) { ... } });
 - description: 2 to 4 sentences written like a prompt. Say what the tool does, when to use it, what it returns and its limits. At least 80 characters.
 - exampleInput: a small object that is valid against inputSchema.
 - annotations: read tools { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true }; write tools { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true }; destructive tools { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true }.
 - Pick a unique snake_case name that is not one of the existing tools. timeoutMs 10000. retries 2 for read, 0 or 1 for write and destructive.
-- If the tool needs the existing server API, call ONLY ctx.request({...}) with real paths for that API and the existing secret name. Never put arguments into the host. Return a plain JSON-serialisable object.
+- If the tool needs the existing server API, call ONLY ctx.request({...}) with real paths for that API and the existing secret name. Never put arguments into the host. Type the response fields you read and return a plain JSON-serialisable object that matches outputSchema exactly. Do not return raw API objects.
 - If the tool works locally on this computer, do NOT call ctx.request and do not ask for a key. Use plain TypeScript. For files inside the server's own folder, call readLocalFile(relativePath, maxChars) from "../local.js".
 - Local tools must be deterministic for exampleInput: the generated snapshot test calls each tool twice. Do not use Date.now(), new Date() without an input date, or Math.random() without a seed. Take a date, a seed or an id as input instead.
 - Do not edit other tool files, registry, tests or package files.`;
@@ -84,6 +85,12 @@ export function parseCandidate(content: string, existing: Set<string>): { ok: tr
   if (text.length < 40 || text.length > 80_000) return { ok: false, reason: "the reply did not contain a complete tool file" };
   if (!/export\s+default\s+defineTool\s*\(/.test(text)) return { ok: false, reason: "the file does not export default defineTool" };
   if (!/z\.strictObject\s*\(/.test(text)) return { ok: false, reason: "the file has no strict zod object schema" };
+  if (!/const\s+outputSchema\s*=\s*z\.strictObject\s*\(/.test(text) || !/\boutputSchema\s*[,:]/.test(text)) {
+    return { ok: false, reason: "the file has no strict zod output schema" };
+  }
+  if (/\bz\.(?:any|unknown)\s*\(|\.passthrough\s*\(/.test(text)) {
+    return { ok: false, reason: "the file uses loose typing in a schema" };
+  }
   if (!/\bexampleInput\s*:/.test(text)) return { ok: false, reason: "the file has no exampleInput" };
   if (!/\bannotations\s*:/.test(text)) return { ok: false, reason: "the file has no annotations" };
   if (/\bfetch\s*\(/.test(text) || /\bprocess\.env\b/.test(text) || /\brequire\s*\(/.test(text) || /from\s+["']node:/.test(text)) {

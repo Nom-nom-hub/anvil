@@ -18,9 +18,14 @@ describe("contract", () => {
       expect(tool.retries).toBeGreaterThanOrEqual(0);
       expect(tool.retries).toBeLessThanOrEqual(5);
 
-      // Strict schema: the example input is valid and unknown keys are rejected.
+      // Strict input schema: the example input is valid and unknown keys are rejected.
       expect(tool.inputSchema.safeParse(tool.exampleInput).success).toBe(true);
       expect(tool.inputSchema.safeParse({ ...tool.exampleInput, unexpected_extra_key: true }).success).toBe(false);
+
+      // Strict output schema: declared as a strict zod object that rejects unknown keys.
+      expect(tool.outputSchema).toBeDefined();
+      expect(typeof tool.outputSchema.safeParse).toBe("function");
+      expect(tool.outputSchema.safeParse({ unexpected_extra_output_key: true }).success).toBe(false);
 
       // Read-only tools must not also be marked destructive.
       if (tool.annotations.readOnlyHint === true) {

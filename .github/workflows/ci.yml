@@ -170,12 +170,11 @@ jobs:
           - ``Anvil_${version}_x64_en-US.msi`` - MSI package for managed or scripted installs.
           - ``anvil-windows.zip`` - the installer, the MSI, a portable folder (``Anvil.exe`` plus its ``server`` folder) and ``README.md`` with install steps.
 
-          Changes in this build (v0.3.1):
-          - Release notes show a SHA-256 checksum for each of the four Windows files. The release job computes each checksum from its release asset and fails if a file is missing, empty or has no checksum line in the release notes.
-          - Every file write is its own feed line with its path. Starter files, the spec, registry, docs and model writes each get one compact WRITE line; the grouped Scaffold and Write docs lines are gone.
-          - Every feed entry shows when it started and how long it took, with no blank durations.
-          - The "What this build does" page marks those three claims Working. Output schemas and briefs over 8 MB stay Not yet.
-          - No server features change. The existing pages, toolbar and dark look stay as they are.
+          Changes in this build (v0.3.2):
+          - Every generated tool declares a strict zod output schema. The build writes it, tools/list returns it, the server returns matching structuredContent, and Test this server says whether each real reply fits its output schema.
+          - Briefs over 8 MB work: the New server box accepts up to 32 MB of text, shows the live size, and states the 32 MB limit in plain words.
+          - The "What this build does" page marks both claims Working. No claim stays Not yet.
+          - No other new server features. The existing pages, toolbar and dark look stay as they are.
 
           The build is unsigned. Windows SmartScreen may warn the first time: choose More info, then Run anyway.
 
