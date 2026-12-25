@@ -1,0 +1,49 @@
+/* v0.2.4 additions: one-line build status, update bar, and the dropdown pickers. */
+.model-row > div > span{font-size:11px;color:var(--dim);display:block}
+.model-pick{min-width:0;flex:1}
+.model-pick .dd{max-width:340px;margin-bottom:2px}
+.model-pick .dd-btn{padding:7px 10px}
+.model-pick .dd-value{font-size:13px;color:var(--ink)}
+.model-pick .dd-value.ph{color:#4d555e}
+.model-pick .dd-caret,.model-pick .dd-opt-label,.model-pick .dd-opt-hint{font-size:11px;color:var(--dim)}
+.model-pick .dd-opt-label{font-size:12.5px;color:var(--ink);display:inline}
+.twocol.one{grid-template-columns:1fr}
+.build-status{display:flex;align-items:center;gap:9px;padding:9px 13px;border:1px solid var(--border);border-radius:10px;background:var(--panel);font-size:12.5px;color:var(--ink)}
+.build-dot{width:7px;height:7px;border-radius:50%;background:var(--dim);flex:none}
+.build-dot.run{background:var(--accent);animation:pulse 1.1s ease-in-out infinite}
+.build-dot.ready{background:var(--green)}
+.build-dot.needs_review{background:var(--amber)}
+.build-dot.failed{background:var(--red)}
+.build-status-text{font-weight:600;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.build-status-sub{margin-left:auto;font-family:var(--mono);font-size:10.5px;color:var(--dim);flex:none}
+.term{margin-top:8px}
+.update-bar{flex:none;display:flex;align-items:center;gap:10px;padding:7px 16px;background:#0f1b19;border-bottom:1px solid rgba(110,231,200,.28);font-size:12.5px;color:var(--ink)}
+.update-bar.bad{background:#1c1412;border-bottom-color:rgba(255,107,107,.3)}
+.update-text{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.update-track{flex:none;width:160px;height:5px;border-radius:5px;background:#1f2a28;overflow:hidden}
+.update-fill{display:block;height:100%;background:var(--accent);transition:width .2s ease}
+.update-pct{font-family:var(--mono);font-size:11px;color:var(--muted);flex:none}
+.update-bar .btn{margin-left:auto}
+.update-bar .update-track+.update-pct+.btn{margin-left:0}
+/* Custom dropdowns and the model picker: plain DOM lists that work in WebView2. */
+.dd{position:relative;min-width:0}
+.dd-btn{width:100%;display:flex;align-items:center;justify-content:space-between;gap:10px;text-align:left;background:#0a0c0e;border:1px solid var(--border2);border-radius:7px;padding:10px 12px;color:var(--ink);outline:none;transition:border-color .12s,box-shadow .12s}
+.dd-btn:hover{border-color:#343b44}
+.dd-btn:focus-visible,.dd.open .dd-btn{border-color:rgba(110,231,200,.55);box-shadow:0 0 0 3px rgba(110,231,200,.09)}
+.dd-btn:disabled{opacity:.55;cursor:not-allowed}
+.dd-value{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13.5px}
+.dd-value.ph{color:#4d555e}
+.dd-caret{flex:none;color:var(--dim);font-size:11px}
+.dd-list{position:absolute;z-index:30;left:0;right:0;top:calc(100% + 4px);max-height:260px;overflow:auto;background:var(--panel);border:1px solid var(--border2);border-radius:8px;padding:4px;box-shadow:0 18px 44px rgba(0,0,0,.55)}
+.dd-opt{display:flex;align-items:center;gap:8px;width:100%;text-align:left;border:0;background:transparent;color:var(--ink);padding:7px 9px;border-radius:6px;font-size:12.5px}
+.dd-opt:hover,.dd-opt.active{background:var(--raised)}
+.dd-opt.on{color:var(--accent)}
+.dd-opt-label{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1}
+.dd-opt-hint{flex:none;font-size:11px;color:var(--dim)}
+.dd-empty{padding:8px 9px;font-size:12px;color:var(--dim)}
+.picker{flex:1;min-width:0}
+.picker input{width:100%;padding-right:36px}
+.picker-toggle{position:absolute;right:2px;top:50%;transform:translateY(-50%);width:30px;height:30px;border:0;border-radius:6px;background:transparent;color:var(--dim);display:grid;place-items:center}
+.picker-toggle:hover{color:var(--ink);background:var(--raised)}
+.picker-toggle:disabled{opacity:.5;cursor:not-allowed}
+.picker-list{left:0;right:0}
