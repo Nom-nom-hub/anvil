@@ -92,6 +92,22 @@ describe("end-to-end build with a scripted provider (real install, build, tests,
     expect(logs).toContain("tools/list answered with 4 tools over MCP stdio");
     expect(provider.calls.some((call) => call.tools?.some((tool) => tool.name === "write_file"))).toBe(true);
 
+    // The live feed holds the ordered activity: model calls and text, tool calls, file writes,
+    // commands with exit codes and durations, and the final result.
+    const feed = view?.activity ?? [];
+    const seqs = feed.map((entry) => entry.seq);
+    expect(seqs.length).toBeGreaterThan(10);
+    expect([...seqs].sort((a, b) => a - b)).toEqual(seqs);
+    expect(feed.some((entry) => entry.kind === "model" && entry.status === "ok" && entry.title.startsWith("Design the server spec"))).toBe(true);
+    expect(feed.some((entry) => entry.kind === "model" && entry.text.includes("Here is the spec"))).toBe(true);
+    expect(feed.some((entry) => entry.kind === "tool" && entry.title === "write_file" && entry.text.includes("src/tools/list_customers.ts"))).toBe(true);
+    expect(feed.some((entry) => entry.kind === "write" && entry.text.startsWith("src/tools/list_customers.ts"))).toBe(true);
+    expect(feed.some((entry) => entry.kind === "command" && entry.title === "Install dependencies" && entry.status === "ok" && (entry.durationMs ?? 0) > 0 && (entry.detail ?? "").includes("exit 0"))).toBe(true);
+    expect(feed.some((entry) => entry.kind === "command" && entry.title === "TypeScript build" && entry.status === "ok")).toBe(true);
+    expect(feed.some((entry) => entry.kind === "command" && entry.title === "Generated project tests" && entry.status === "ok" && (entry.detail ?? "").includes("exit 0"))).toBe(true);
+    expect(feed.some((entry) => entry.kind === "tool" && entry.title === "MCP tools/list" && entry.status === "ok")).toBe(true);
+    expect(feed.some((entry) => entry.kind === "attempt" && entry.title === "Verification attempt 1 of 3 passed")).toBe(true);
+
     const { dir, meta } = getServer("stripe-ops");
     for (const rel of [
       "src/server.ts",
@@ -203,6 +219,12 @@ describe("end-to-end build with a scripted provider (real install, build, tests,
     expect(logs).toContain("sending the real error back to fake-builder");
     expect(logs).toContain("model rewrote src/tools/list_customers.ts");
 
+    const feed = view?.activity ?? [];
+    expect(feed.some((entry) => entry.kind === "attempt" && entry.title === "Verification attempt 1 of 3 failed")).toBe(true);
+    expect(feed.some((entry) => entry.kind === "model" && entry.title.startsWith("Fix the build errors"))).toBe(true);
+    expect(feed.some((entry) => entry.kind === "attempt" && entry.status === "ok" && entry.title === "Fix 1 of 2 done")).toBe(true);
+    expect(feed.some((entry) => entry.title === "Verification attempt 2 of 3 passed")).toBe(true);
+
     const fixCall = provider.calls.find((call) => (call.messages[0]?.content ?? "").includes("failed verification"));
     expect(fixCall?.messages[1]?.content).toContain("Type 'string' is not assignable to type 'number'");
     expect(fixCall?.tools?.map((tool) => tool.name)).toEqual(["write_file", "read_file"]);
@@ -211,5 +233,27 @@ describe("end-to-end build with a scripted provider (real install, build, tests,
     expect(meta.status).toBe("ready");
     expect(meta.tests?.ok).toBe(true);
     expect(meta.buildAttempts).toBe(2);
+  });
+
+  it("shows all 3 failed attempts in the feed when the model never fixes the build", async () => {
+    const provider = createScriptedBuilder({ alwaysBroken: true });
+    const { buildId } = buildManager.start({ brief: BRIEF }, { provider, model: "fake-builder", providerId: "ollama-local", provider: "ollama-local" as never, label: "Ollama local" } as never);
+    const done = await waitForDone(buildId);
+    const view = buildManager.get(buildId);
+
+    expect(done.status).toBe("failed");
+    expect(view?.metrics.attempts).toBe(3);
+    const logs = logDump(buildId);
+    expect(logs).toContain("verification failed after 3 attempts");
+
+    const feed = view?.activity ?? [];
+    for (const attempt of [1, 2, 3]) {
+      expect(feed.some((entry) => entry.kind === "attempt" && entry.title === `Verification attempt ${attempt} of 3 failed`)).toBe(true);
+    }
+    expect(feed.filter((entry) => entry.kind === "attempt" && entry.status === "fail" && entry.title.startsWith("Verification attempt"))).toHaveLength(3);
+    const finalError = feed.find((entry) => entry.kind === "error" && entry.title === "Build failed after 3 attempts");
+    expect(finalError).toBeDefined();
+    expect(finalError?.detail ?? "").toContain("error TS");
+    expect(feed.at(-1)?.title).toBe("Build failed after 3 attempts");
   });
 });
