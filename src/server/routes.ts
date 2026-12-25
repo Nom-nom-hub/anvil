@@ -13,6 +13,7 @@ import { deleteServer, getServer, listServers, resolveProjectDir, updateServerAf
 import { PROVIDER_DEFS } from "./providers/index.js";
 import type { ProviderId } from "./providers/types.js";
 import { buildConnect, buildZip, dockerAvailable, dockerBuildImage, npmPack, releaseChecks } from "./ship.js";
+import { checkForUpdate, updateManager } from "./update.js";
 
 const webDist = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../web/dist");
 
@@ -105,6 +106,38 @@ async function handleApi(req: IncomingMessage, res: ServerResponse, url: URL): P
   if (method === "GET" && pathname === "/api/health") {
     // `ok` says the server answers; `templates` says the project template files resolve from the server code.
     sendJson(res, 200, { ok: true, templates: templatesHealth() });
+    return;
+  }
+
+  // In-app update: check GitHub releases/latest, download Anvil-Setup.exe to a temp folder
+  // with progress and cancel, then run the installer silently and relaunch Anvil.
+  if (method === "GET" && pathname === "/api/update/check") {
+    sendJson(res, 200, await checkForUpdate());
+    return;
+  }
+
+  if (method === "GET" && pathname === "/api/update/status") {
+    sendJson(res, 200, updateManager.status());
+    return;
+  }
+
+  if (method === "POST" && pathname === "/api/update/download") {
+    await readJsonBody(req);
+    sendJson(res, 200, await updateManager.startDownload());
+    return;
+  }
+
+  if (method === "POST" && pathname === "/api/update/cancel") {
+    sendJson(res, 200, updateManager.cancel());
+    return;
+  }
+
+  if (method === "POST" && pathname === "/api/update/install") {
+    try {
+      sendJson(res, 200, updateManager.install());
+    } catch (error) {
+      throw new HttpError(400, error instanceof Error ? error.message : "The update could not be installed.");
+    }
     return;
   }
 
