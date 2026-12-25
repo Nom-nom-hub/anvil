@@ -9,6 +9,7 @@ import type { Provider, ProviderId } from "../providers/types.js";
 import { designSpec, fixProject, writeToolFiles, type ActivityDraft, type ActivityFn, type ActivityKind, type EmitWrite, type LogLevel, type LogFn } from "./agent.js";
 import { writeDocs } from "./docs.js";
 import { scaffoldProject, writeRegistry } from "./scaffold.js";
+import { plainBuildError } from "./templates.js";
 import { scanProject, type SecurityReport } from "./security.js";
 import { slugify, type ServerSpec } from "./spec.js";
 import { buildProject, installProject, runProjectTests, summarizeFailures, type RunResult, type TestSummary } from "./verify.js";
@@ -151,8 +152,13 @@ export class BuildManager {
     this.sequences.set(buildId, 0);
 
     void this.run(view, provider, model, providerId, label, input.options ?? {}).catch((error: unknown) => {
-      const message = errorMessage(error);
+      const { message, detail } = plainBuildError(error);
       this.log(view, "error", `build failed: ${message}`);
+      // The technical cause (missing path, errno) goes to the log only, never to the feed or error panel.
+      if (detail) {
+        this.log(view, "dim", `  cause: ${detail}`);
+        console.error(`Anvil build failed: ${message} (${detail})`);
+      }
       this.addActivity(view, { kind: "error", status: "fail", title: "Build failed", text: message });
       this.failRunningStep(view);
       this.finishWithFailure(view, message);
