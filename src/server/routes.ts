@@ -15,6 +15,8 @@ import { PROVIDER_DEFS } from "./providers/index.js";
 import type { ProviderId } from "./providers/types.js";
 import { buildConnect, buildZip, dockerAvailable, dockerBuildImage, npmPack, releaseChecks } from "./ship.js";
 import { checkForUpdate, updateManager } from "./update.js";
+import { guardUntrusted } from "./untrusted.js";
+import { installServerEntry, isUseTarget } from "./use-server.js";
 
 const webDist = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../web/dist");
 
@@ -282,7 +284,7 @@ async function handleApi(req: IncomingMessage, res: ServerResponse, url: URL): P
   }
 
   if (method === "POST" && action === "inspect") {
-    const dir = resolveProjectDir(slug);
+    const { dir, meta } = getServer(slug);
     const body = await readJsonBody(req, 200_000);
     const name = str(body.tool, "tool");
     let args: unknown = body.arguments ?? {};
@@ -294,17 +296,41 @@ async function handleApi(req: IncomingMessage, res: ServerResponse, url: URL): P
       }
     }
     try {
-      const outcome = await callMcpTool(dir, name, args);
-      sendJson(res, 200, { ...outcome, calledAt: new Date().toISOString() });
+      const env: Record<string, string> = {};
+      for (const key of ["API_BASE_URL", "API_RETRIES", "API_RETRY_BASE_DELAY_MS"]) {
+        const value = process.env[key];
+        if (value) env[key] = value;
+      }
+      for (const secret of [meta.secretName, meta.spec?.auth?.secretName]) {
+        if (secret && process.env[secret]) env[secret] = process.env[secret] as string;
+      }
+      const outcome = await callMcpTool(dir, name, args, { env });
+      const guarded = guardUntrusted(outcome.text, `tool ${name}`);
+      sendJson(res, 200, { ...outcome, untrusted: guarded.untrusted, calledAt: new Date().toISOString() });
     } catch (error) {
+      const text = error instanceof Error ? error.message : String(error);
+      const guarded = guardUntrusted(text, `tool ${name}`);
       sendJson(res, 200, {
         ok: false,
         isError: true,
-        text: error instanceof Error ? error.message : String(error),
+        text,
         json: undefined,
         durationMs: 0,
+        untrusted: guarded.untrusted,
         calledAt: new Date().toISOString(),
       });
+    }
+    return;
+  }
+
+  if (method === "POST" && action === "use" && extra === "") {
+    const { dir } = getServer(slug);
+    const body = await readJsonBody(req);
+    if (!isUseTarget(body.target)) throw new HttpError(400, "target must be claude, cursor or vscode.");
+    try {
+      sendJson(res, 200, installServerEntry(slug, dir, body.target));
+    } catch (error) {
+      throw new HttpError(400, error instanceof Error ? error.message : "The server config could not be written.");
     }
     return;
   }
