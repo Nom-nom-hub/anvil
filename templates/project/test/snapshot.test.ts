@@ -15,6 +15,11 @@ describe("snapshot", () => {
       const body = JSON.parse(first.content[0].text) as { ok: boolean; data: unknown };
       expect(body.ok).toBe(true);
       expect(body).toHaveProperty("data");
+      expect(tool.outputSchema.safeParse(body.data).success).toBe(true);
+      expect(first.structuredContent).toEqual(body.data);
+      if (body.data && typeof body.data === "object" && !Array.isArray(body.data)) {
+        expect(tool.outputSchema.safeParse({ ...(body.data as Record<string, unknown>), unexpected_extra_key: true }).success).toBe(false);
+      }
       expect(body).toMatchSnapshot(tool.name);
     });
   }

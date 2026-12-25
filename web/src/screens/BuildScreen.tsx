@@ -1,6 +1,7 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import type { BuildMetrics, BuildStepState, FeedItem, PublicConfig } from "../api";
 import { formatDuration } from "../api";
+import { BRIEF_LIMIT_BYTES, briefBytes, briefSizeNote } from "../brief";
 import { buildStatusLine } from "../build-status";
 import { Dropdown } from "../Dropdown";
 import { Icon } from "../highlight";
@@ -74,10 +75,19 @@ export function BuildScreen(props: BuildScreenProps) {
     onGo,
   } = props;
   const logRef = useRef<HTMLDivElement>(null);
+  const briefRef = useRef<HTMLTextAreaElement>(null);
+  const bytes = useMemo(() => briefBytes(brief), [brief]);
+  const briefOverLimit = bytes > BRIEF_LIMIT_BYTES;
 
   useEffect(() => {
     if (logRef.current) logRef.current.scrollTop = logRef.current.scrollHeight;
   }, [feed]);
+
+  // The brief box is uncontrolled so a large paste does not rewrite the DOM on every render.
+  // Recipe buttons and resets still update the text through this sync.
+  useEffect(() => {
+    if (briefRef.current && briefRef.current.value !== brief) briefRef.current.value = brief;
+  }, [brief]);
 
   // The last model entry says plainly whether the model is working and what it is doing.
   let modelState: { title: string; mode: "waiting" | "thinking" | "writing" } | null = null;
@@ -111,7 +121,8 @@ export function BuildScreen(props: BuildScreenProps) {
             </label>
             <textarea
               id="brief"
-              value={brief}
+              ref={briefRef}
+              defaultValue={brief}
               onChange={(event) => setBrief(event.target.value)}
               onKeyDown={(event) => {
                 if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
@@ -121,6 +132,9 @@ export function BuildScreen(props: BuildScreenProps) {
               }}
               placeholder={'Connect to the Stripe API so an assistant can list customers, read invoices and create payment links. Read-only except payment links. Use your sandbox key and keep it in the OS keychain.'}
             />
+            <div className={`field-note${briefOverLimit ? " warn" : ""}`} id="briefSize" style={{ marginTop: 6 }}>
+              {briefSizeNote(bytes)}
+            </div>
             <div className="chips-label">Recipes</div>
             <div className="chips recipes" id="recipeRow" role="group" aria-label="Starter recipes">
               {STARTER_RECIPES.map((recipe) => (
@@ -187,7 +201,7 @@ export function BuildScreen(props: BuildScreenProps) {
                 <span className={`sw${securityReview ? " on" : ""}`} aria-hidden="true" />
               </button>
             </div>
-            <button className="btn pri" id="buildBtn" type="button" onClick={onBuild} disabled={building} style={{ width: "100%", justifyContent: "center", padding: 9, marginTop: 14, fontSize: 13 }}>
+            <button className="btn pri" id="buildBtn" type="button" onClick={onBuild} disabled={building || briefOverLimit} title={briefOverLimit ? "The limit is 32 MB." : undefined} style={{ width: "100%", justifyContent: "center", padding: 9, marginTop: 14, fontSize: 13 }}>
               <Icon name="play" />
               {building ? "Building…" : status === "idle" ? "Build production server" : "Rebuild server"}
             </button>

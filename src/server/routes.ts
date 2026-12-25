@@ -23,6 +23,12 @@ import { installServerEntry, isUseTarget } from "./use-server.js";
 
 const webDist = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../web/dist");
 
+/** Largest brief the build route accepts, in UTF-8 bytes. The UI shows the same 32 MB limit. */
+export const MAX_BRIEF_BYTES = 32_000_000;
+/** The JSON body can be a little larger than the brief because quotes and newlines are escaped. */
+export const MAX_BRIEF_BODY_BYTES = 64_000_000;
+export const BRIEF_TOO_LARGE_MESSAGE = "The brief is too large. The limit is 32 MB.";
+
 const MIME: Record<string, string> = {
   ".html": "text/html; charset=utf-8",
   ".js": "text/javascript; charset=utf-8",
@@ -41,20 +47,20 @@ export function sendJson(res: ServerResponse, status: number, body: unknown): vo
   res.end(payload);
 }
 
-async function readRawBody(req: IncomingMessage, limit: number): Promise<Buffer> {
+async function readRawBody(req: IncomingMessage, limit: number, tooLargeMessage = "The upload is too large."): Promise<Buffer> {
   const chunks: Buffer[] = [];
   let size = 0;
   for await (const chunk of req) {
     const buffer = typeof chunk === "string" ? Buffer.from(chunk) : (chunk as Buffer);
     size += buffer.length;
-    if (size > limit) throw new HttpError(413, "The upload is too large.");
+    if (size > limit) throw new HttpError(413, tooLargeMessage);
     chunks.push(buffer);
   }
   return Buffer.concat(chunks);
 }
 
-async function readJsonBody(req: IncomingMessage, limit = 1_000_000): Promise<Record<string, unknown>> {
-  const raw = (await readRawBody(req, limit)).toString("utf8").trim();
+async function readJsonBody(req: IncomingMessage, limit = 1_000_000, tooLargeMessage = "The upload is too large."): Promise<Record<string, unknown>> {
+  const raw = (await readRawBody(req, limit, tooLargeMessage)).toString("utf8").trim();
   if (!raw) return {};
   try {
     const parsed = JSON.parse(raw) as unknown;
@@ -223,9 +229,10 @@ async function handleApi(req: IncomingMessage, res: ServerResponse, url: URL): P
   }
 
   if (method === "POST" && pathname === "/api/build") {
-    // A brief can be very long; allow a large request body for it (up to 8 MB of JSON).
-    const body = await readJsonBody(req, 8_000_000);
+    // A brief can be very long. The body limit leaves room for JSON escaping; the brief itself is checked against 32 MB.
+    const body = await readJsonBody(req, MAX_BRIEF_BODY_BYTES, BRIEF_TOO_LARGE_MESSAGE);
     const brief = str(body.brief, "brief");
+    if (Buffer.byteLength(brief, "utf8") > MAX_BRIEF_BYTES) throw new HttpError(413, BRIEF_TOO_LARGE_MESSAGE);
     if (brief.trim().length < 10) throw new HttpError(400, "Describe what the server should do first. Use at least 10 characters.");
     const options = body.options && typeof body.options === "object" ? (body.options as { securityReview?: boolean }) : {};
     const started = buildManager.start({ brief, options });

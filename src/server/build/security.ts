@@ -82,6 +82,12 @@ export function scanProject(projectDir: string, spec: ServerSpec): SecurityRepor
       if (/child_process|execSync|exec\s*\(|\beval\s*\(|new Function/.test(text)) findings.push({ severity: "high", file: rel, message: "Tool file uses a shell or dynamic code execution." });
       if (/from\s+["'](?:node:|axios|got|node-fetch)/.test(text)) findings.push({ severity: "high", file: rel, message: "Tool file imports a network or node module. Tool files may import only zod and ../tool.js." });
       if (!/z\.strictObject\s*\(/.test(text)) findings.push({ severity: "high", file: rel, message: "Tool file does not declare a strict zod object schema." });
+      if (!/const\s+outputSchema\s*=\s*z\.strictObject\s*\(/.test(text) || !/\boutputSchema\s*[,:]/.test(text)) {
+        findings.push({ severity: "high", file: rel, message: "Tool file does not declare a strict zod output schema." });
+      }
+      if (/\bz\.(?:any|unknown)\s*\(|\.passthrough\s*\(/.test(text)) {
+        findings.push({ severity: "high", file: rel, message: "Tool file uses loose typing in a schema." });
+      }
       if (!/defineTool\s*\(/.test(text)) findings.push({ severity: "high", file: rel, message: "Tool file does not use defineTool." });
     } else if (rel.startsWith("src/") && rel.endsWith(".ts")) {
       if (/\beval\s*\(|new Function|child_process/.test(text)) findings.push({ severity: "high", file: rel, message: "Source file uses dynamic code execution or a shell." });

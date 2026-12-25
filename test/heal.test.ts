@@ -49,25 +49,38 @@ const inputSchema = z.strictObject({
   limit: z.number().int().min(1).max(100).default(2).describe("Maximum number of customers to return."),
 });
 
+const outputSchema = z.strictObject({
+  items: z.array(
+    z.strictObject({
+      id: z.string(),
+      email: z.string().nullable(),
+      name: z.string().nullable(),
+      status: z.string(),
+    }),
+  ),
+  count: z.number().int().min(0),
+});
+
 export default defineTool({
   name: "list_customers",
   title: "List customers",
   description:
     "List customers from the Fake API so an assistant can find a customer by email address. Returns id, email, name and status for each matching customer.",
   inputSchema,
+  outputSchema,
   exampleInput: { email: "ada@example.com", limit: 2 },
   annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
   timeoutMs: 10000,
   retries: 0,
   async handler(args, ctx) {
-    const response = await ctx.request<{ data?: Array<Record<string, unknown>> }>({
+    const response = await ctx.request<{ data?: Array<{ id?: string; email?: string | null; name?: string | null; status?: string }> }>({
       method: "GET",
       path: "/v1/customers",
       query: { email: args.email, limit: args.limit },
       secret: "HEAL_API_KEY",
     });
     const items = (Array.isArray(response?.data) ? response.data : []).map((customer) => ({
-      id: customer.id,
+      id: customer.id ?? "",
       email: customer.email ?? null,
       name: customer.name ?? null,
       status: customer.status ?? "unknown",

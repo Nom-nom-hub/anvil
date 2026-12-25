@@ -80,8 +80,8 @@ export const FIX_SYSTEM_PROMPT = `You are Anvil's MCP engineer fixing a generate
 - Call read_file({ path }) to inspect project files and write_file({ path, content }) to replace a file with its complete new content.
 - Fix the real error reported by the user. Make the smallest change that works.
 - You may change files under src/, test/, scripts/, docs/, README.md, SECURITY.md, Dockerfile, server.json, package.json and tsconfig.json. Never touch package-lock.json, node_modules or .anvil.
-- Tool files in src/tools/*.ts must import only "zod", "../tool.js" and (for local file tools) "../local.js", export default defineTool({...}), use z.strictObject, call ctx.request only for API calls, and never call fetch, read process.env, import node: modules directly or hardcode secrets or full URLs.
-- Keep tool names, file paths and schema shapes intact. Do NOT delete, skip or weaken tests to make them pass. Do not edit test files that start with // anvil:generated.
+- Tool files in src/tools/*.ts must import only "zod", "../tool.js" and (for local file tools) "../local.js", export default defineTool({...}), declare strict inputSchema and outputSchema with z.strictObject, call ctx.request only for API calls, and never call fetch, read process.env, import node: modules directly or hardcode secrets or full URLs.
+- Keep tool names, file paths, inputSchema and outputSchema shapes intact. Do not use z.any, z.unknown or passthrough. If an output field does not match, fix the handler return values to fit outputSchema. Do NOT delete, skip or weaken tests to make them pass. Do not edit test files that start with // anvil:generated.
 - If a tool file has a TypeScript error, rewrite the whole file. Writing several files in one reply is fine.
 - Reply only with tool calls (write_file / read_file). No prose.`;
 
@@ -97,7 +97,8 @@ FILE RULES (TypeScript strict, ESM, Node 22)
   import { z } from "zod";
   import { defineTool } from "../tool.js";
 - Declare const inputSchema = z.strictObject({ ... }) with every input. No passthrough. Use z.string(), z.number().int(), z.boolean(), .min(), .max(), .optional(), .default(), .describe(). Use z.literal(true) for a required confirm flag.
-- End with: export default defineTool({ name, title, description, inputSchema, exampleInput, annotations, timeoutMs, retries, async handler(args, ctx) { ... } });
+- Declare const outputSchema = z.strictObject({ ... }) with every field the handler returns. Use concrete types only: z.string(), z.number().int(), z.boolean(), z.array(z.strictObject({...})) and z.strictObject({...}) for nested objects. Use .nullable() when a field can be null and .min()/.max() where they are true. No z.any, z.unknown, z.record, .passthrough or loose typing. The handler return value must match outputSchema exactly: no extra keys and no missing keys.
+- End with: export default defineTool({ name, title, description, inputSchema, outputSchema, exampleInput, annotations, timeoutMs, retries, async handler(args, ctx) { ... } });
 - description: 2 to 4 sentences written like a prompt for an assistant. Say what the tool does, when to use it, exactly what it returns, and its limits. At least 80 characters.
 - exampleInput: a small object that is valid against inputSchema.
 - annotations: { readOnlyHint, destructiveHint, idempotentHint, openWorldHint }.
@@ -105,6 +106,7 @@ FILE RULES (TypeScript strict, ESM, Node 22)
   write tools: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true }
   destructive tools: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true }
 - timeoutMs and retries: copy the values from the tool spec.
+- The handler return type is checked by tsc against outputSchema. Type the response fields you read so tsc can check them, and map the raw API response to the exact output shape. Do not return raw API objects.
 - handler(args, ctx): for an API tool, call ONLY ctx.request({...}) with real API paths for the API in the spec.
   For a local tool (spec base URL https://local.invalid), do NOT call ctx.request; use plain TypeScript. For a file inside the server folder, import { readLocalFile } from "../local.js" and call readLocalFile(relativePath, maxChars).
   Never call fetch. Never read process.env. Never import node: modules directly in a tool file. Never hardcode a key or a full URL. Never catch errors; let them propagate.
@@ -112,9 +114,9 @@ FILE RULES (TypeScript strict, ESM, Node 22)
   - path starts with "/" and is appended to the configured API base URL. Put variable data in query (GET/DELETE), in body (POST/PATCH/PUT), or inline it as encodeURIComponent(args.id) inside the path. Never put arguments into the host.
   - pass secret whenever the endpoint needs authentication (almost always).
   - add idempotent: true on POST/PUT/PATCH only when repeating the call is safe.
-  - return a plain JSON-serialisable object. Trim raw API responses to useful fields (ids, statuses, amounts, urls, names). Never return secrets or raw card or bank data.
+  - return a plain JSON-serialisable object that matches outputSchema exactly. Trim raw API responses to useful fields (ids, statuses, amounts, urls, names). Use null when a field is absent and its schema is .nullable(). Never return secrets or raw card or bank data.
 - Local tools must be deterministic for exampleInput: no Date.now(), no new Date() without an input date, no Math.random() without a seed. Take a date, a seed or an id as input instead.
-- Keep the file under 90 lines. Use ctx.request<{ data?: Array<Record<string, unknown>> }>(...) when you read fields from the response.
+- Keep the file under 120 lines. Use ctx.request<{ data?: Array<{ id?: string; ... }> }>(...) or ctx.request<{ data?: { ... } }>(...) so tsc checks the fields and types you read from the response.
 
 EXAMPLE OF A CORRECT FILE:
 ${exampleToolFile()}`;

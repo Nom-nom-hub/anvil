@@ -7,6 +7,7 @@ import { getDefaultEnvironment } from "@modelcontextprotocol/sdk/client/stdio.js
 import { ReadBuffer, serializeMessage } from "@modelcontextprotocol/sdk/shared/stdio.js";
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import type { JSONRPCMessage } from "@modelcontextprotocol/sdk/types.js";
+import { z } from "zod";
 import type { McpToolInfo } from "./mcp.js";
 import { getServer } from "./projects.js";
 import {
@@ -35,6 +36,8 @@ export interface ServerTestToolResult {
   missingKey?: string;
   /** Set when status is "needs-input". */
   missingInput?: string[];
+  /** How the real reply matched the declared output schema; null when the tool was skipped. */
+  schemaFit?: "fits" | "mismatch" | "missing" | null;
 }
 
 export interface ServerTestResult {
@@ -602,6 +605,32 @@ function resultText(content: unknown): string {
     .join("\n");
 }
 
+/** Checks the real structured reply against the output schema the server returned in tools/list. */
+function checkOutputSchema(schema: Record<string, unknown> | null | undefined, reply: unknown): { fit: "fits" | "mismatch" | "missing"; reason: string } {
+  if (!isPlainObject(schema)) {
+    return { fit: "missing", reason: "the tool has no output schema, so the reply cannot be checked." };
+  }
+  let validator: ReturnType<typeof z.fromJSONSchema>;
+  try {
+    validator = z.fromJSONSchema(schema as Parameters<typeof z.fromJSONSchema>[0]);
+  } catch (error) {
+    const message = oneLine(error instanceof Error ? error.message : String(error));
+    return { fit: "mismatch", reason: `the output schema could not be read (${message}).` };
+  }
+  if (reply === undefined) {
+    return { fit: "mismatch", reason: "the reply has no structured content to check against its output schema." };
+  }
+  const parsed = validator.safeParse(reply);
+  if (!parsed.success) {
+    const issues = parsed.error.issues
+      .slice(0, 3)
+      .map((issue) => `${issue.path.map(String).join(".") || "(root)"}: ${issue.message}`)
+      .join("; ");
+    return { fit: "mismatch", reason: `the reply does not fit its output schema (${oneLine(issues, [], 240)}).` };
+  }
+  return { fit: "fits", reason: "the reply fits its output schema." };
+}
+
 function summaryLine(total: number, answered: number, needsKey: number, needsInput: number): string {
   const parts = [`${total} ${total === 1 ? "tool" : "tools"}`, `${answered} answered`];
   if (needsKey > 0) parts.push(`${needsKey} ${needsKey === 1 ? "needs" : "need"} a key`);
@@ -673,6 +702,7 @@ export async function testServer(slug: string, options: TestServerOptions = {}):
       title: tool.title,
       description: tool.description,
       inputSchema: (tool.inputSchema ?? {}) as Record<string, unknown>,
+      outputSchema: (tool.outputSchema ?? null) as Record<string, unknown> | null,
       annotations: (tool.annotations ?? {}) as Record<string, unknown>,
     }));
 
@@ -748,6 +778,20 @@ export async function testServer(slug: string, options: TestServerOptions = {}):
             });
             continue;
           }
+          if (/Output validation error|Output does not match the schema/i.test(parsed.message)) {
+            const reason = "the reply does not fit its output schema.";
+            toolResults.push({
+              name: tool.name,
+              status: "failed",
+              line: `${tool.name} — failed: ${reason}`,
+              reason,
+              durationMs,
+              inputSource,
+              input,
+              schemaFit: "mismatch",
+            });
+            continue;
+          }
           const reason = sentence(parsed.message);
           toolResults.push({
             name: tool.name,
@@ -760,7 +804,21 @@ export async function testServer(slug: string, options: TestServerOptions = {}):
           });
           continue;
         }
-        const reason = `passed in ${durationMs} ms.`;
+        const fit = checkOutputSchema(tool.outputSchema, raw.structuredContent);
+        if (fit.fit !== "fits") {
+          toolResults.push({
+            name: tool.name,
+            status: "failed",
+            line: `${tool.name} — failed: ${fit.reason}`,
+            reason: fit.reason,
+            durationMs,
+            inputSource,
+            input,
+            schemaFit: fit.fit,
+          });
+          continue;
+        }
+        const reason = `passed in ${durationMs} ms; the reply fits its output schema.`;
         toolResults.push({
           name: tool.name,
           status: "passed",
@@ -769,9 +827,24 @@ export async function testServer(slug: string, options: TestServerOptions = {}):
           durationMs,
           inputSource,
           input,
+          schemaFit: "fits",
         });
       } catch (error) {
         if (error instanceof TestTimeoutError || timedOut) throw error;
+        if (error instanceof Error && /Structured content does not match the tool's output schema|has an output schema but did not return structured content/i.test(error.message)) {
+          const reason = "the reply does not fit its output schema.";
+          toolResults.push({
+            name: tool.name,
+            status: "failed",
+            line: `${tool.name} — failed: ${reason}`,
+            reason,
+            durationMs: Date.now() - callStarted,
+            inputSource,
+            input,
+            schemaFit: "mismatch",
+          });
+          continue;
+        }
         const reason = sentence(oneLine(cleanErrorReason(error, secrets), secrets));
         toolResults.push({
           name: tool.name,
@@ -839,6 +912,9 @@ export async function testServer(slug: string, options: TestServerOptions = {}):
       const mark = tool.status === "passed" ? "✓" : tool.status === "failed" ? "✗" : "–";
       detailLines.push(`  ${mark} ${tool.line}`);
       if (tool.input !== null) detailLines.push(`    input: ${JSON.stringify(tool.input)}`);
+      if (tool.schemaFit === "fits") detailLines.push("    output schema: reply fits");
+      else if (tool.schemaFit === "mismatch") detailLines.push("    output schema: reply does not fit");
+      else if (tool.schemaFit === "missing") detailLines.push("    output schema: missing");
     }
   } else {
     detailLines.push("  (no tool results were recorded)");

@@ -76,8 +76,11 @@ describe("security", () => {
       });
       const result = await executeTool(tool, tool.exampleInput, ctx);
       const text = result.content[0]?.text ?? "";
+      const structured = JSON.stringify(result.structuredContent ?? {});
       expect(text).not.toContain(fakeKey);
       expect(text).not.toContain("abcdef1234567890");
+      expect(structured).not.toContain(fakeKey);
+      expect(structured).not.toContain("abcdef1234567890");
     }
   });
 

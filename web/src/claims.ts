@@ -32,8 +32,8 @@ export const CLAIM_GROUPS: ClaimGroup[] = [
       },
       {
         title: "Briefs of any length",
-        label: "Not yet",
-        line: "The 8000-character cap is gone, but the local server refuses a request body over 8 MB.",
+        label: "Working",
+        line: "Briefs over 8 MB work: the New server box accepts up to 32 MB of text, shows the live size, and states the 32 MB limit next to the box.",
       },
       {
         title: "Model writes the tool files",
@@ -67,8 +67,8 @@ export const CLAIM_GROUPS: ClaimGroup[] = [
     claims: [
       {
         title: "Strict JSON schemas on inputs and outputs",
-        label: "Not yet",
-        line: "Every tool input has a strict zod schema that rejects unknown keys. Tools have no output schema.",
+        label: "Working",
+        line: "Every generated tool declares strict zod input and output schemas that reject unknown keys, tools/list returns both, and Test this server checks whether the real reply fits the output schema.",
       },
       {
         title: "Tool annotations",

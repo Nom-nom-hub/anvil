@@ -32,6 +32,9 @@ export function renderToolsDoc(spec: ServerSpec, tools: McpToolInfo[]): string {
   });
   const sections = tools.map((tool) => {
     const kind = toolKind({ annotations: tool.annotations });
+    const outputBlock = tool.outputSchema
+      ? `Output schema (JSON Schema, strict):\n\n\`\`\`json\n${JSON.stringify(tool.outputSchema, null, 2)}\n\`\`\`\n`
+      : "Output schema: none declared.\n";
     return `## \`${tool.name}\`
 
 **${tool.title ?? tool.name}** · ${kindLabel(kind).toUpperCase()}
@@ -45,7 +48,8 @@ Input schema (JSON Schema, strict):
 \`\`\`json
 ${JSON.stringify(tool.inputSchema, null, 2)}
 \`\`\`
-`;
+
+${outputBlock}`;
   });
   return `# Tool reference: ${spec.displayName}
 
@@ -175,8 +179,8 @@ The image runs as the non-root \`node\` user in HTTP mode on port 8787 and has a
 
 \`npm test\` runs four generated suites:
 
-- **Contract**: every tool has a unique name, a prompt-like description, boolean annotations, a strict schema that rejects unknown keys and a valid example input. Destructive tools reject \`confirm: false\`.
-- **Snapshot**: every tool returns a stable, typed \`{ ok: true, data }\` result for its example input.
+- **Contract**: every tool has a unique name, a prompt-like description, boolean annotations, strict input and output schemas that reject unknown keys, and a valid example input. Destructive tools reject \`confirm: false\`.
+- **Snapshot**: every tool returns a stable, typed \`{ ok: true, data }\` result and matching \`structuredContent\` for its example input, and the data fits its strict output schema.
 - **Error handling**: retries on 5xx, no retry for non-idempotent POST, \`Retry-After\` on 429, typed \`NOT_FOUND\`, \`TIMEOUT\`, \`AUTH_MISSING\`, \`UNAUTHORIZED\` and \`INVALID_INPUT\` errors, secret scrubbing in error messages.
 - **Security**: SSRF and base URL guards, path traversal, query encoding, output redaction, header-only credentials and a static check of every tool file.
 

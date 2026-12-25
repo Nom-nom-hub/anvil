@@ -44,11 +44,17 @@ import { defineTool } from "../tool.js";
 
 const inputSchema = z.strictObject({ city: z.string().min(1).describe("City name.") });
 
+const outputSchema = z.strictObject({
+  city: z.string(),
+  temperature: z.number().int(),
+});
+
 export default defineTool({
   name: "${TOOL_NAME}",
   title: "Get weather",
   description: "Look up a city's current weather from the Fake Weather API. Returns the city and temperature.",
   inputSchema,
+  outputSchema,
   exampleInput: { city: "Paris" },
   annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
   timeoutMs: 10000,
