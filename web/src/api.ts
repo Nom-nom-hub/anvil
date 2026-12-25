@@ -159,6 +159,7 @@ export interface ActivityEntry {
   detail?: string;
   callId?: string;
   durationMs?: number;
+  untrusted?: boolean;
 }
 
 /** One line in the live build feed: either a structured activity or a log line. */
@@ -173,6 +174,65 @@ export interface FeedItem {
   detail?: string;
   callId?: string;
   durationMs?: number;
+  untrusted?: boolean;
+}
+
+export interface HealToolResult {
+  tool: string;
+  ok: boolean;
+  shapeChange: boolean;
+  changedField?: string;
+  kind?: "request" | "response" | "endpoint" | "auth";
+  status?: number;
+  code?: string;
+  line: string;
+  responseText: string;
+  args: Record<string, unknown>;
+  untrusted: boolean;
+  checkedAt: string;
+}
+
+export interface PendingHealSummary {
+  tool: string;
+  file: string;
+  beforeVersion: string;
+  afterVersion: string;
+  testLine: string;
+  testResponseText: string;
+  untrusted: boolean;
+  createdAt: string;
+}
+
+export interface SavedHealFix {
+  id: string;
+  at: string;
+  tool: string;
+  file: string;
+  fromVersion: string;
+  toVersion: string;
+  logFile: string;
+  undone: boolean;
+  undoneAt?: string;
+}
+
+export interface HealLastFix {
+  tool: string;
+  ok: boolean;
+  line: string;
+  testLine?: string;
+  responseText?: string;
+  untrusted?: boolean;
+  at: string;
+}
+
+export interface HealState {
+  slug: string;
+  checkedAt: string | null;
+  passed: boolean;
+  tools: HealToolResult[];
+  pending: PendingHealSummary | null;
+  lastFix: HealLastFix | null;
+  saved: SavedHealFix[];
 }
 
 export interface BuildView {

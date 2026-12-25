@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { STEP_DEFS, buildManager } from "./build/pipeline.js";
 import { templatesHealth } from "./build/templates.js";
+import { checkServer, fixServer, getHealState, saveFix, undoFix } from "./heal.js";
 import { runProjectTests } from "./build/verify.js";
 import { callMcpTool, listMcpTools } from "./mcp.js";
 import { clearProviderKey, listProviderModels, publicConfig, saveModelConfig, testProviderConnection } from "./model-config.js";
@@ -304,6 +305,31 @@ async function handleApi(req: IncomingMessage, res: ServerResponse, url: URL): P
         durationMs: 0,
         calledAt: new Date().toISOString(),
       });
+    }
+    return;
+  }
+
+  if (method === "GET" && action === "heal" && extra === "") {
+    getServer(slug);
+    sendJson(res, 200, getHealState(slug));
+    return;
+  }
+
+  if (method === "POST" && action === "heal" && (extra === "check" || extra === "fix" || extra === "save" || extra === "undo")) {
+    getServer(slug);
+    const body = await readJsonBody(req);
+    try {
+      if (extra === "check") {
+        sendJson(res, 200, await checkServer(slug));
+      } else if (extra === "fix") {
+        sendJson(res, 200, await fixServer(slug));
+      } else if (extra === "save") {
+        sendJson(res, 200, await saveFix(slug));
+      } else {
+        sendJson(res, 200, await undoFix(slug, typeof body.id === "string" ? body.id : undefined));
+      }
+    } catch (error) {
+      throw new HttpError(400, error instanceof Error ? error.message : "The server could not be checked or fixed.");
     }
     return;
   }
