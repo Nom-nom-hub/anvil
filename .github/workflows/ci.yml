@@ -23,7 +23,7 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 40
     env:
-      ANVIL_HOME: D:\a\anvil-ci
+      ANVIL_HOME: D:\\a\\anvil-ci
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -50,7 +50,7 @@ jobs:
     permissions:
       contents: write
     env:
-      ANVIL_HOME: D:\a\anvil-ci
+      ANVIL_HOME: D:\\a\\anvil-ci
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -87,7 +87,7 @@ jobs:
             Write-Host "OK bundled: $rel"
           }
           $repoTemplates = (Resolve-Path "templates").Path
-          $repoTemplateFiles = @(Get-ChildItem $repoTemplates -Recurse -File -Force | ForEach-Object { $_.FullName.Substring($repoTemplates.Length + 1).Replace("\", "/") })
+          $repoTemplateFiles = @(Get-ChildItem $repoTemplates -Recurse -File -Force | ForEach-Object { $_.FullName.Substring($repoTemplates.Length + 1).Replace("\\", "/") })
           foreach ($rel in $repoTemplateFiles) {
             $path = Join-Path $server "templates" $rel
             if (-not (Test-Path -PathType Leaf $path)) { throw "Bundled server is missing template file: $path" }
@@ -141,4 +141,57 @@ jobs:
         run: |
           $ErrorActionPreference = "Stop"
           $version = (Get-Content "package.json" | ConvertFrom-Json).version
-          $tag = "v$vW'6–öâ ¢F†6‚Ò„vWBÔ6öçFVçB&çf–Â×s#r'
+          $tag = "v$version"
+          $hash = (Get-Content "anvil-windows.zip.sha256.txt") -replace "SHA256 ", ""
+          $expected = @("anvil-windows.zip", "Anvil-Setup.exe", "Anvil_${version}_x64-setup.exe", "Anvil_${version}_x64_en-US.msi")
+          $assets = Join-Path (Get-Location).Path "dist\\release-assets"
+          $files = @()
+          foreach ($name in $expected) {
+            $path = Join-Path $assets $name
+            if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "Release asset is missing before upload: $path" }
+            $info = Get-Item -LiteralPath $path
+            if ($info.Length -le 0) { throw "Release asset is empty: $path" }
+            Write-Host "Release asset ready: $($info.FullName) ($($info.Length) bytes)"
+            $files += $info.FullName
+          }
+          $notes = @"
+          Anvil $tag for Windows (Tauri 2 desktop app).
+
+          Download directly (no zip needed):
+          - ``Anvil-Setup.exe`` - the Windows installer. Same file as ``Anvil_${version}_x64-setup.exe``.
+          - ``Anvil_${version}_x64-setup.exe`` - NSIS installer. Installs for the current user and adds a Start menu entry.
+          - ``Anvil_${version}_x64_en-US.msi`` - MSI package for managed or scripted installs.
+          - ``anvil-windows.zip`` - the installer, the MSI, a portable folder (``Anvil.exe`` plus its ``server`` folder) and ``README.md`` with install steps.
+
+          Changes in this build (v0.3.0):
+          - New "What this build does" tab in the top toolbar. It lists each public-site claim in owner words with a Working or Not yet label and one short line of what is true in this build.
+          - The page marks five claims Not yet: JSON schemas on outputs (inputs only), briefs of any length (the local server refuses a request body over 8 MB), every file write path in the feed (starter files are grouped as one Scaffold entry), a duration on every feed entry, and a checksum for every release file (release notes show the zip SHA-256).
+          - No server features change. The existing pages and the dark look stay as they are; the new page is plain read-only text.
+
+          The build is unsigned. Windows SmartScreen may warn the first time: choose More info, then Run anyway.
+
+          SHA-256 of ``anvil-windows.zip``: $hash
+          "@
+          $ErrorActionPreference = "Continue"
+          gh release view $tag *> $null
+          $exists = ($LASTEXITCODE -eq 0)
+          $ErrorActionPreference = "Stop"
+          if (-not $exists) {
+            gh release create $tag --target main --title "Anvil $tag - Windows desktop app" --notes $notes
+          } else {
+            gh release edit $tag --notes $notes
+          }
+          if ($LASTEXITCODE -ne 0) { throw "Could not create or update release $tag" }
+          Write-Host "Uploading $($files.Count) assets to release $tag"
+          gh release upload $tag @files --clobber
+          if ($LASTEXITCODE -ne 0) { throw "gh release upload failed for release $tag" }
+          $json = (gh release view $tag --json assets | Out-String)
+          if ($LASTEXITCODE -ne 0) { throw "Could not read back release $tag" }
+          $listed = @(($json | ConvertFrom-Json).assets)
+          foreach ($name in $expected) {
+            $found = @($listed | Where-Object { $_.name -eq $name })
+            if ($found.Count -ne 1) { throw "Release $tag is missing asset $name after upload. Assets on the release: $((@($listed | ForEach-Object { $_.name })) -join ', ')" }
+            if ([int64]$found[0].size -le 0) { throw "Release $tag asset $name has size $($found[0].size)" }
+            Write-Host "Release asset verified on ${tag}: $name ($($found[0].size) bytes)"
+          }
+          Write-Host "RELEASE ASSETS VERIFIED on $tag : $($expected -join ', ')"
