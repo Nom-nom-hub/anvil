@@ -1,6 +1,6 @@
 {
   "name": "anvil-mcp-builder",
-  "version": "0.2.5",
+  "version": "0.2.6",
   "private": true,
   "description": "Anvil: a local, Windows-first desktop tool that builds verified MCP servers with your own model API.",
   "license": "MIT",
