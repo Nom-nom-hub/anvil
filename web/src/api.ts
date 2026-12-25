@@ -118,6 +118,28 @@ export interface InspectOutcome {
   json?: unknown;
   durationMs: number;
   calledAt: string;
+  untrusted?: boolean;
+}
+
+export type UseTarget = "claude" | "cursor" | "vscode";
+export type UseStatus = "created" | "written" | "missing-folder" | "parse-error";
+
+export interface ServerUseEntry {
+  command: string;
+  args: string[];
+}
+
+export interface UseResult {
+  target: UseTarget;
+  label: string;
+  configPath: string | null;
+  entry: ServerUseEntry;
+  snippet: { mcpServers: Record<string, ServerUseEntry> };
+  entryText: string;
+  status: UseStatus;
+  message: string;
+  backupPath: string | null;
+  restartNote: string;
 }
 
 export type StepKey = "spec" | "implementation" | "tests" | "security" | "docs";
