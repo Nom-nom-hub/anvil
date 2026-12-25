@@ -44,7 +44,7 @@ jobs:
       - run: npm test
   release-windows:
     needs: test-windows
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: false && github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: windows-latest
     timeout-minutes: 60
     permissions:
@@ -77,13 +77,22 @@ jobs:
             "dist-server/server/index.js",
             "web/dist/index.html",
             "web/dist/shell.html",
-            "node_modules/@modelcontextprotocol/sdk/package.json"
+            "node_modules/@modelcontextprotocol/sdk/package.json",
+            "templates/example-tool.ts",
+            "templates/project/vitest.config.ts"
           )
           foreach ($rel in $required) {
             $path = Join-Path $server $rel
             if (-not (Test-Path -PathType Leaf $path)) { throw "Bundled server file is missing: $path" }
             Write-Host "OK bundled: $rel"
           }
+          $repoTemplates = (Resolve-Path "templates").Path
+          $repoTemplateFiles = @(Get-ChildItem $repoTemplates -Recurse -File -Force | ForEach-Object { $_.FullName.Substring($repoTemplates.Length + 1).Replace("\", "/") })
+          foreach ($rel in $repoTemplateFiles) {
+            $path = Join-Path $server "templates" $rel
+            if (-not (Test-Path -PathType Leaf $path)) { throw "Bundled server is missing template file: $path" }
+          }
+          Write-Host "OK bundled: all $($repoTemplateFiles.Count) project template files are in src-tauri/server/templates"
           $nodeVersion = & (Join-Path $server "node.exe") --version
           Write-Host "Bundled node.exe version: $nodeVersion"
       - name: Rust shell tests (server folder lookup, URL building)
@@ -112,8 +121,16 @@ jobs:
           Compress-Archive -Path "$out/*" -DestinationPath "anvil-windows.zip" -Force
           $hash = (Get-FileHash "anvil-windows.zip" -Algorithm SHA256).Hash
           "SHA256 $hash" | Out-File -Encoding ascii "anvil-windows.zip.sha256.txt"
+          $version = (Get-Content "package.json" | ConvertFrom-Json).version
+          $assets = "dist/release-assets"
+          Remove-Item -Recurse -Force $assets -ErrorAction SilentlyContinue
+          New-Item -ItemType Directory -Force -Path $assets | Out-Null
+          Copy-Item "anvil-windows.zip" (Join-Path $assets "anvil-windows.zip")
+          Copy-Item $setup.FullName (Join-Path $assets "Anvil-Setup.exe")
+          Copy-Item $setup.FullName (Join-Path $assets "Anvil_${version}_x64-setup.exe")
+          Copy-Item $msi.FullName (Join-Path $assets "Anvil_${version}_x64_en-US.msi")
           Get-Item "anvil-windows.zip" | Select-Object Name, Length
-          Get-ChildItem $out | Select-Object Name
+          Get-ChildItem $assets | Select-Object Name, Length
       - name: Launch check (portable Anvil.exe opens a window and its backend answers)
         shell: pwsh
         run: ./.github/windows/launch-check.ps1 -PortableDir "dist/windows/portable"
@@ -129,19 +146,20 @@ jobs:
           $notes = @"
           Anvil $tag for Windows (Tauri 2 desktop app).
 
-          Download ``anvil-windows.zip`` and see ``README.md`` inside for steps. It contains:
-          - the NSIS installer (recommended, installs for the current user and adds a Start menu entry)
-          - the MSI package
-          - a portable folder (`Anvil.exe` plus its `server` folder)
+          Download directly (no zip needed):
+          - ``Anvil-Setup.exe`` - the Windows installer. Same file as ``Anvil_${version}_x64-setup.exe``.
+          - ``Anvil_${version}_x64-setup.exe`` - NSIS installer. Installs for the current user and adds a Start menu entry.
+          - ``Anvil_${version}_x64_en-US.msi`` - MSI package for managed or scripted installs.
+          - ``anvil-windows.zip`` - the installer, the MSI, a portable folder (``Anvil.exe`` plus its ``server`` folder) and ``README.md`` with install steps.
 
-          Changes in this build (v0.2.2 hotfix):
-          - The window opens at once with a dark "Starting Anvil" screen owned by the app. It moves to the app only after the local server answers /api/health.
-          - The shell waits up to 3 minutes for the server and shows how long it has waited. It never sends the window to an address that is not ready.
-          - If the server cannot start, the window shows a plain message, the log file path, and Retry and Quit buttons.
-          - If the server stops during the wait, the shell starts it again on a fresh port, up to 2 times.
-          - The server folder is found next to the installed app, next to the exe, or in the portable folder.
-          - Server output and startup steps go to ``%USERPROFILE%\Anvil\logs\backend.log``.
-          - Still included from v0.2.1: live activity feed, no brief length limit, generous timeouts, delete server on the Servers screen.
+          Changes in this build (v0.2.3 hotfix):
+          - Fixed: a build failed at once with ENOENT because the installed ``server`` folder had no ``templates`` folder. The templates now ship inside ``server/templates`` in the portable folder, the NSIS installer and the MSI.
+          - The server finds its template files from its own code path (the real path of the running module), never from the working folder or from the exe folder.
+          - ``GET /api/health`` now includes ``templates``: the resolved path, the file count and any missing files. The shell and the Windows launch check both require ``templates.ok=true`` before the app opens.
+          - If a build fails for a local reason (a missing template file or a missing file on disk), the feed and the error panel show one plain sentence. The file path and error code go to the log file only. Model and API errors are still shown as they are.
+          - The app has one real title bar and no sidebar: the fake in-app title bar and the website-style side panel are gone. One compact toolbar row under the Windows title bar holds plain-text tabs (New server, Servers, Tools, Inspector & tests, Package, Model API) with the engine status at the right end.
+          - The window opens maximized. The real window title follows the page: "Anvil — new server", "Anvil — servers", "Anvil — tools", "Anvil — inspector & tests", "Anvil — package", "Anvil — model API".
+          - Windows CI now compares every file of the repo ``templates`` tree with the installed NSIS folder, the MSI payload and the portable folder, and the Windows launch check proves the server's resolver finds all of them, the window opens maximized and the toolbar UI renders.
 
           The build is unsigned. Windows SmartScreen may warn the first time: choose More info, then Run anyway.
 
@@ -153,5 +171,5 @@ jobs:
           } else {
             gh release edit $tag --notes $notes
           }
-          gh release upload $tag anvil-windows.zip --clobber
+          gh release upload $tag "$assets/anvil-windows.zip" "$assets/Anvil-Setup.exe" "$assets/Anvil_${version}_x64-setup.exe" "$assets/Anvil_${version}_x64_en-US.msi" --clobber
           gh release view $tag --json url,assets
