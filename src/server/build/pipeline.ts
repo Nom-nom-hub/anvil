@@ -6,12 +6,12 @@ import { requireProvider } from "../model-config.js";
 import { ensureDir, serversDir } from "../paths.js";
 import { listProjectFiles, writeMeta, type ServerMeta, type ServerStatus } from "../projects.js";
 import type { Provider, ProviderId } from "../providers/types.js";
-import { designSpec, fixProject, writeToolFiles, type EmitWrite, type LogLevel, type LogFn } from "./agent.js";
+import { designSpec, fixProject, writeToolFiles, type ActivityDraft, type ActivityFn, type ActivityKind, type EmitWrite, type LogLevel, type LogFn } from "./agent.js";
 import { writeDocs } from "./docs.js";
 import { scaffoldProject, writeRegistry } from "./scaffold.js";
 import { scanProject, type SecurityReport } from "./security.js";
 import { slugify, type ServerSpec } from "./spec.js";
-import { buildProject, installProject, runProjectTests, summarizeFailures, type TestSummary } from "./verify.js";
+import { buildProject, installProject, runProjectTests, summarizeFailures, type RunResult, type TestSummary } from "./verify.js";
 
 export interface BuildOptions {
   securityReview?: boolean;
@@ -34,6 +34,19 @@ export interface LogEntry {
   at: number;
 }
 
+/** One entry in the live activity feed shown in the build log panel. */
+export interface ActivityEntry {
+  seq: number;
+  at: number;
+  kind: ActivityKind;
+  status?: "run" | "ok" | "fail";
+  title: string;
+  text: string;
+  detail?: string;
+  callId?: string;
+  durationMs?: number;
+}
+
 export interface BuildMetrics {
   tools: number;
   testsPassed: number;
@@ -52,6 +65,7 @@ export interface BuildView {
   steps: BuildStepState[];
   metrics: BuildMetrics;
   logs: LogEntry[];
+  activity: ActivityEntry[];
   error: string | null;
   startedAt: number;
   endedAt: number | null;
@@ -62,6 +76,7 @@ export type BuildEvent =
   | { seq: number; type: "log"; level: LogLevel; text: string; at: number }
   | { seq: number; type: "step"; step: BuildStepState }
   | { seq: number; type: "metrics"; metrics: BuildMetrics }
+  | { seq: number; type: "activity"; entry: ActivityEntry }
   | { seq: number; type: "done"; status: ServerStatus; slug: string; error?: string };
 
 type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
@@ -113,7 +128,6 @@ export class BuildManager {
   start(input: { brief: string; options?: BuildOptions }, override?: ProviderBundle): { buildId: string } {
     const brief = (input.brief ?? "").trim();
     if (brief.length < 10) throw new Error("Describe what the server should do first. Use at least 10 characters.");
-    if (brief.length > 8000) throw new Error("The brief is too long. Keep it under 8000 characters.");
     const { provider, model, providerId, label } = override ?? requireProvider();
     const buildId = randomUUID();
     const view: BuildView = {
@@ -126,6 +140,7 @@ export class BuildManager {
       steps: STEP_DEFS.map((step) => ({ key: step.key, label: step.label, status: "pending" })),
       metrics: { tools: 0, testsPassed: 0, testsTotal: 0, securityFindings: 0, attempts: 0 },
       logs: [],
+      activity: [],
       error: null,
       startedAt: Date.now(),
       endedAt: null,
@@ -138,6 +153,7 @@ export class BuildManager {
     void this.run(view, provider, model, providerId, label, input.options ?? {}).catch((error: unknown) => {
       const message = errorMessage(error);
       this.log(view, "error", `build failed: ${message}`);
+      this.addActivity(view, { kind: "error", status: "fail", title: "Build failed", text: message });
       this.failRunningStep(view);
       this.finishWithFailure(view, message);
     });
@@ -164,9 +180,12 @@ export class BuildManager {
     };
   }
 
-  private emit(view: BuildView, event: DistributiveOmit<BuildEvent, "seq">): void {
-    const seq = (this.sequences.get(view.id) ?? 0) + 1;
-    this.sequences.set(view.id, seq);
+  private emit(view: BuildView, event: DistributiveOmit<BuildEvent, "seq">, reuseSeq?: number): void {
+    let seq = reuseSeq;
+    if (seq === undefined) {
+      seq = (this.sequences.get(view.id) ?? 0) + 1;
+      this.sequences.set(view.id, seq);
+    }
     const full = { ...event, seq } as BuildEvent;
     this.histories.get(view.id)?.push(full);
     const set = this.listeners.get(view.id);
@@ -185,6 +204,64 @@ export class BuildManager {
     const at = Date.now();
     view.logs.push({ level, text, at });
     this.emit(view, { type: "log", level, text, at });
+  }
+
+  /**
+   * Adds one entry to the live feed. Entries with the same callId update in place, so a
+   * model reply streams into one feed line instead of hundreds.
+   */
+  private addActivity(view: BuildView, draft: ActivityDraft): void {
+    const now = Date.now();
+    const existing = draft.callId !== undefined ? view.activity.find((item) => item.callId === draft.callId) : undefined;
+    if (existing) {
+      existing.kind = draft.kind;
+      existing.status = draft.status;
+      existing.title = draft.title;
+      existing.text = draft.text ?? "";
+      existing.detail = draft.detail;
+      existing.durationMs = draft.durationMs;
+      this.emit(view, { type: "activity", entry: { ...existing } }, existing.seq);
+      return;
+    }
+    const seq = (this.sequences.get(view.id) ?? 0) + 1;
+    this.sequences.set(view.id, seq);
+    const entry: ActivityEntry = {
+      seq,
+      at: now,
+      kind: draft.kind,
+      status: draft.status,
+      title: draft.title,
+      text: draft.text ?? "",
+      ...(draft.detail !== undefined ? { detail: draft.detail } : {}),
+      ...(draft.callId !== undefined ? { callId: draft.callId } : {}),
+      ...(draft.durationMs !== undefined ? { durationMs: draft.durationMs } : {}),
+    };
+    view.activity.push(entry);
+    this.emit(view, { type: "activity", entry: { ...entry } }, seq);
+  }
+
+  /** Runs one child command and records it in the feed with its exit code and duration. */
+  private async runCommandStep(
+    view: BuildView,
+    title: string,
+    command: string,
+    log: LogFn,
+    run: () => Promise<RunResult>,
+  ): Promise<RunResult> {
+    const started = Date.now();
+    log("accent", `> ${command}`);
+    this.addActivity(view, { kind: "command", status: "run", title, text: command });
+    const result = await run();
+    const ok = !result.timedOut && result.code === 0;
+    const tail = result.output
+      .split(/\r?\n/)
+      .filter((line) => line.trim().length > 0)
+      .slice(-6)
+      .join("\n");
+    const detail = `exit ${result.code}${result.timedOut ? " (stopped by timeout)" : ""}${tail ? `\n${tail}` : ""}`;
+    this.addActivity(view, { kind: "command", status: ok ? "ok" : "fail", title, text: command, detail, durationMs: Date.now() - started });
+    if (result.timedOut) log("error", `  ${command} was stopped after ${Math.round((Date.now() - started) / 1000)}s without finishing`);
+    return result;
   }
 
   private setStep(view: BuildView, key: StepKey, status: StepStatus): void {
@@ -264,12 +341,14 @@ export class BuildManager {
 
   private async run(view: BuildView, provider: Provider, model: string, providerId: ProviderId, providerLabel: string, options: BuildOptions): Promise<void> {
     const log: LogFn = (level, text) => this.log(view, level, text);
+    const activity: ActivityFn = (draft) => this.addActivity(view, draft);
 
     // ---------- 1. Spec ----------
     this.setStep(view, "spec", "running");
     log("accent", `> reading brief (${view.brief.length} chars)`);
     log("dim", `  provider: ${providerLabel} · model ${model}`);
-    const rawSpec = await designSpec(provider, model, view.brief, log);
+    activity({ kind: "phase", status: "run", title: "Spec and tool design", text: `Reading the brief (${view.brief.length} characters) with ${providerLabel} · ${model}.` });
+    const rawSpec = await designSpec(provider, model, view.brief, log, activity);
 
     const slug = uniqueSlug(rawSpec.slug);
     const spec: ServerSpec = { ...rawSpec, slug, packageName: `@anvil/${slug}` };
@@ -281,45 +360,55 @@ export class BuildManager {
     log("dim", `  auth: ${spec.auth.secretName} via ${spec.auth.header} (${spec.auth.scheme}) · read from the OS keychain or environment`);
     ensureDir(path.join(projectDir, ".anvil"));
     fs.writeFileSync(path.join(projectDir, ".anvil", "spec.json"), JSON.stringify(spec, null, 2), "utf8");
+    activity({ kind: "write", status: "ok", title: "Write file", text: `.anvil/spec.json (${JSON.stringify(spec, null, 2).split("\n").length} lines)` });
     this.setMetrics(view, { tools: spec.tools.length });
     this.setStep(view, "spec", "done");
+    activity({ kind: "phase", status: "ok", title: "Spec and tool design", text: `Spec: ${spec.displayName} · ${spec.tools.length} tools · API ${spec.api.baseUrl}` });
 
     // ---------- 2. Implementation ----------
     this.setStep(view, "implementation", "running");
     const scaffolded = scaffoldProject(projectDir, spec);
+    activity({ kind: "write", status: "ok", title: "Scaffold", text: `Wrote ${scaffolded.files.length} project files (server, HTTP client, auth, errors, tests, Dockerfile).` });
     log("dim", `  scaffolded ${scaffolded.files.length} files: server.ts (stdio + streamable HTTP), http.ts (timeouts, retries, rate limits), auth.ts (keychain), errors.ts, redact.ts, tests, Dockerfile`);
     log("accent", "> writing TypeScript tool files with the model");
     const emitWrite: EmitWrite = (relPath, content, source) => {
       const target = path.join(projectDir, relPath);
       ensureDir(path.dirname(target));
       fs.writeFileSync(target, content, "utf8");
-      if (source === "model") log("ok", `  model wrote ${relPath} (${content.split("\n").length} lines)`);
+      const lines = content.split("\n").length;
+      if (source === "model") {
+        log("ok", `  model wrote ${relPath} (${lines} lines)`);
+        activity({ kind: "write", status: "ok", title: "Write file", text: `${relPath} (${lines} lines)` });
+      }
     };
-    const writes = await writeToolFiles(provider, model, spec, emitWrite, log);
+    const writes = await writeToolFiles(provider, model, spec, emitWrite, log, activity);
     writeRegistry(projectDir, spec);
     log("dim", "  wrote src/registry.ts");
+    activity({ kind: "write", status: "ok", title: "Write file", text: "src/registry.ts (generated from the spec)" });
     if (writes.missing.length > 0) {
       log("warn", `  the model did not write: ${writes.missing.join(", ")}. Verification will report the real errors.`);
     }
     this.setStep(view, "implementation", "done");
+    activity({ kind: "phase", status: "ok", title: "Implementation with typed schemas", text: `The model wrote ${writes.written.length} of ${spec.tools.length} tool files${writes.missing.length > 0 ? `; missing: ${writes.missing.join(", ")}` : ""}.` });
 
     // ---------- 3. Install, build, test, fix ----------
     this.setStep(view, "tests", "running");
-    let tests: TestSummary | null = null;
+    const testHolder: { summary: TestSummary | null } = { summary: null };
     let feedback = "";
     let verified = false;
 
     for (let attempt = 1; attempt <= MAX_ATTEMPTS && !verified; attempt += 1) {
       this.setMetrics(view, { attempts: attempt });
+      activity({ kind: "attempt", status: "run", title: `Verification attempt ${attempt} of ${MAX_ATTEMPTS}`, text: "Installing dependencies, building with tsc and running the generated tests." });
       log("accent", `> attempt ${attempt}/${MAX_ATTEMPTS}: npm install`);
-      const install = await installProject(projectDir, (line) => log("dim", `  ${line}`));
+      const install = await this.runCommandStep(view, "Install dependencies", "npm install", log, () => installProject(projectDir, (line) => log("dim", `  ${line}`)));
       if (install.timedOut || install.code !== 0) {
         feedback = `npm install failed (exit ${install.code}${install.timedOut ? ", timed out" : ""}):\n${install.output.slice(-4000)}`;
         log("error", `  npm install failed (exit ${install.code})`);
       } else {
         log("ok", "  dependencies installed");
         log("accent", "> npm run build (tsc --strict)");
-        const build = await buildProject(projectDir, (line) => log("dim", `  ${line}`));
+        const build = await this.runCommandStep(view, "TypeScript build", "npm run build", log, () => buildProject(projectDir, (line) => log("dim", `  ${line}`)));
         if (build.timedOut || build.code !== 0) {
           feedback = `npm run build failed (TypeScript, exit ${build.code}${build.timedOut ? ", timed out" : ""}):\n${build.output.slice(-5000)}`;
           log("error", `  TypeScript build failed (exit ${build.code})`);
@@ -327,37 +416,48 @@ export class BuildManager {
         } else {
           log("ok", "  TypeScript build passed");
           log("accent", "> npm test (vitest: contract, snapshot, errors, security)");
-          const { result, tests: summary } = await runProjectTests(projectDir);
-          tests = summary;
+          const testRun = await this.runCommandStep(view, "Generated project tests", "npm test", log, async () => {
+            const outcome = await runProjectTests(projectDir, (line) => log("dim", `  ${line}`));
+            testHolder.summary = outcome.tests;
+            return outcome.result;
+          });
+          const summary = testHolder.summary;
           if (summary) {
             this.setMetrics(view, { testsPassed: summary.passed, testsTotal: summary.total });
             log(summary.ok ? "ok" : "warn", `  ${summary.suites.map((suite) => `${suite.key} ${suite.passed}/${suite.total}`).join("  ")}`);
-            if (summary.ok && result.code === 0) {
+            if (summary.ok && testRun.code === 0) {
               verified = true;
             } else {
-              feedback = summarizeFailures(summary, result.output);
+              feedback = summarizeFailures(summary, testRun.output);
               log("warn", `  ${summary.failed} test(s) failed, ${summary.passed} passed`);
             }
           } else {
-            feedback = `npm test failed before writing a report (exit ${result.code}${result.timedOut ? ", timed out" : ""}):\n${result.output.slice(-5000)}`;
-            log("error", `  the test runner failed (exit ${result.code})`);
+            feedback = `npm test failed before writing a report (exit ${testRun.code}${testRun.timedOut ? ", timed out" : ""}):\n${testRun.output.slice(-5000)}`;
+            log("error", `  the test runner failed (exit ${testRun.code})`);
           }
         }
       }
 
-      if (!verified && attempt < MAX_ATTEMPTS) {
+      if (verified) {
+        activity({ kind: "attempt", status: "ok", title: `Verification attempt ${attempt} of ${MAX_ATTEMPTS} passed`, text: "The generated project installed, compiled and passed all its tests." });
+      } else if (attempt < MAX_ATTEMPTS) {
+        activity({ kind: "attempt", status: "fail", title: `Verification attempt ${attempt} of ${MAX_ATTEMPTS} failed`, text: `Sending the real error back to ${model} for fix ${attempt} of ${MAX_ATTEMPTS - 1}.`, detail: feedback.slice(0, 900) });
         log("accent", `> sending the real error back to ${model} (fix ${attempt}/${MAX_ATTEMPTS - 1})`);
-        const changed = await fixProject(provider, model, spec, projectDir, feedback, emitWrite, log);
+        const changed = await fixProject(provider, model, spec, projectDir, feedback, emitWrite, log, activity);
+        activity({ kind: "attempt", status: changed > 0 ? "ok" : "fail", title: `Fix ${attempt} of ${MAX_ATTEMPTS - 1} done`, text: changed > 0 ? `The model rewrote ${changed} file(s).` : "The model did not change any file. Verification runs again as-is." });
         if (changed === 0) log("warn", "  the model did not change any file. Running verification again as-is.");
+      } else {
+        activity({ kind: "attempt", status: "fail", title: `Verification attempt ${attempt} of ${MAX_ATTEMPTS} failed`, text: "No fix attempts left.", detail: feedback.slice(0, 900) });
       }
     }
 
     if (!verified) {
       log("error", `verification failed after ${MAX_ATTEMPTS} attempts`);
+      activity({ kind: "error", status: "fail", title: `Build failed after ${MAX_ATTEMPTS} attempts`, text: `The generated project still failed verification after ${MAX_ATTEMPTS} attempts.`, detail: feedback.slice(0, 1200) });
       view.error = feedback.slice(0, 2000);
       this.setStep(view, "tests", "failed");
       for (const step of view.steps) if (step.status === "pending") this.setStep(view, step.key, "skipped");
-      this.writeFinalMeta(view, projectDir, spec, providerId, providerLabel, model, "failed", tests);
+      this.writeFinalMeta(view, projectDir, spec, providerId, providerLabel, model, "failed", testHolder.summary);
       view.status = "failed";
       view.endedAt = Date.now();
       log("error", `done. ${slug} failed verification. Open its folder to inspect the real errors.`);
@@ -392,23 +492,30 @@ export class BuildManager {
     this.setStep(view, "docs", "running");
     log("accent", "> docs + packaging: asking the built server for tools/list");
     let mcpTools: McpToolInfo[] = [];
+    const mcpStarted = Date.now();
+    activity({ kind: "tool", status: "run", title: "MCP tools/list", text: "Asking the built server for its tools/list over stdio." });
     try {
       mcpTools = await listMcpTools(projectDir);
       log("ok", `  tools/list answered with ${mcpTools.length} tools over MCP stdio`);
+      activity({ kind: "tool", status: "ok", title: "MCP tools/list", text: `The built server listed ${mcpTools.length} tools over MCP stdio.`, durationMs: Date.now() - mcpStarted });
     } catch (error) {
       log("warn", `  tools/list failed: ${errorMessage(error)}. Docs fall back to the spec.`);
+      activity({ kind: "tool", status: "fail", title: "MCP tools/list", text: `tools/list failed: ${errorMessage(error)}. Docs fall back to the spec.`, durationMs: Date.now() - mcpStarted });
     }
     const docFiles = writeDocs(projectDir, spec, mcpTools);
     log("dim", `  wrote ${docFiles.join(", ")}, Dockerfile`);
+    activity({ kind: "write", status: "ok", title: "Write docs", text: `${docFiles.join(", ")}, Dockerfile` });
     this.setStep(view, "docs", "done");
+    activity({ kind: "phase", status: "ok", title: "Docs, changelog and packaging", text: `Wrote ${docFiles.join(", ")} and Dockerfile.` });
 
     const status: ServerStatus = security.findings.length === 0 ? "ready" : "needs_review";
-    const meta = this.writeFinalMeta(view, projectDir, spec, providerId, providerLabel, model, status, tests, security);
+    const meta = this.writeFinalMeta(view, projectDir, spec, providerId, providerLabel, model, status, testHolder.summary, security);
     view.files = meta.files;
     view.status = status;
     view.endedAt = Date.now();
     if (status === "ready") log("ok", `done. ${slug} is verified and ready to export.`);
     else log("warn", `done. ${slug} is built and tested, with ${security.findings.length} security finding(s) to review.`);
+    activity({ kind: "info", status: "ok", title: "Build finished", text: status === "ready" ? `${slug} is verified and ready to export.` : `${slug} is built and tested, with ${security.findings.length} security finding(s) to review.` });
     this.emit(view, { type: "done", status, slug });
   }
 
