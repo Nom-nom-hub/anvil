@@ -247,6 +247,8 @@ describe("end-to-end build with a scripted provider (real install, build, tests,
 
     const fixCall = provider.calls.find((call) => (call.messages[0]?.content ?? "").includes("failed verification"));
     expect(fixCall?.messages[1]?.content).toContain("Type 'string' is not assignable to type 'number'");
+    expect(fixCall?.messages[1]?.content).toContain("src/tools/list_customers.ts(");
+    expect(fixCall?.messages[1]?.content).toMatch(/src\/tools\/list_customers\.ts\(\d+,\d+\): error TS/);
     expect(fixCall?.tools?.map((tool) => tool.name)).toEqual(["write_file", "read_file"]);
 
     const { meta } = getServer("stripe-ops-2");
@@ -255,25 +257,112 @@ describe("end-to-end build with a scripted provider (real install, build, tests,
     expect(meta.buildAttempts).toBe(2);
   });
 
-  it("shows all 3 failed attempts in the feed when the model never fixes the build", async () => {
+  it("stops when the same error repeats and never shows 3 identical failures", async () => {
     const provider = createScriptedBuilder({ alwaysBroken: true });
     const { buildId } = buildManager.start({ brief: BRIEF }, { provider, model: "fake-builder", providerId: "ollama-local", label: "Ollama local" });
     const done = await waitForDone(buildId);
     const view = buildManager.get(buildId);
+    const { dir } = getServer(done.slug);
 
     expect(done.status).toBe("failed");
-    expect(view?.metrics.attempts).toBe(3);
+    expect(view?.metrics.attempts).toBe(2);
     const logs = logDump(buildId);
-    expect(logs).toContain("verification failed after 3 attempts");
+    expect(logs).toContain("the same error happened again on attempt 2; stopping now");
 
     const feed = view?.activity ?? [];
-    for (const attempt of [1, 2, 3]) {
+    for (const attempt of [1, 2]) {
       expect(feed.some((entry) => entry.kind === "attempt" && entry.title === `Verification attempt ${attempt} of 3 failed`)).toBe(true);
     }
-    expect(feed.filter((entry) => entry.kind === "attempt" && entry.status === "fail" && entry.title.startsWith("Verification attempt"))).toHaveLength(3);
-    const finalError = feed.find((entry) => entry.kind === "error" && entry.title === "Build failed after 3 attempts");
-    expect(finalError).toBeDefined();
+    expect(feed.filter((entry) => entry.kind === "attempt" && entry.status === "fail" && entry.title.startsWith("Verification attempt"))).toHaveLength(2);
+    const finalError = feed.find((entry) => entry.kind === "error");
+    expect(finalError?.title).toContain("same error happened again");
+    expect(finalError?.text).toContain(dir);
     expect(finalError?.detail ?? "").toContain("error TS");
-    expect(feed.at(-1)?.title).toBe("Build failed after 3 attempts");
+    expect(feed.at(-1)?.title).toContain("same error happened again");
+    expect(view?.error).toContain(dir);
+  });
+
+  it("saves a drifted tool file under the exact registry name without spending a retry", async () => {
+    const provider = createScriptedBuilder({ misnamedToolFiles: true });
+    const { buildId } = buildManager.start({ brief: BRIEF }, { provider, model: "fake-builder", providerId: "ollama-local", label: "Ollama local" });
+    const done = await waitForDone(buildId);
+    const view = buildManager.get(buildId);
+
+    expect(done.status, logDump(buildId)).toBe("ready");
+    expect(view?.metrics.attempts).toBe(1);
+    const { dir } = getServer(done.slug);
+    expect(fs.existsSync(path.join(dir, "src", "tools", "list_customers.ts"))).toBe(true);
+    expect(fs.existsSync(path.join(dir, "src", "tools", "list-customers.ts"))).toBe(false);
+    expect(fs.readdirSync(path.join(dir, "src", "tools")).sort()).toEqual([
+      "create_payment_link.ts",
+      "delete_customer.ts",
+      "get_invoice.ts",
+      "list_customers.ts",
+    ]);
+    const feed = view?.activity ?? [];
+    expect(feed.some((entry) => entry.title === "Exact tool path" && entry.text.includes("src/tools/list_customers.ts"))).toBe(true);
+    expect(feed.some((entry) => entry.kind === "write" && entry.text.startsWith("src/tools/list_customers.ts"))).toBe(true);
+  });
+
+  it("writes a valid tool file from the spec when the model never writes one", async () => {
+    const provider = createScriptedBuilder({ missingToolFiles: true });
+    const { buildId } = buildManager.start({ brief: BRIEF }, { provider, model: "fake-builder", providerId: "ollama-local", label: "Ollama local" });
+    const done = await waitForDone(buildId);
+    const view = buildManager.get(buildId);
+
+    expect(done.status, logDump(buildId)).toBe("ready");
+    expect(view?.metrics.attempts).toBe(1);
+    const { dir } = getServer(done.slug);
+    for (const tool of STRIPE_SPEC.tools) {
+      expect(fs.existsSync(path.join(dir, "src", "tools", `${tool.name}.ts`)), tool.name).toBe(true);
+    }
+    const feed = view?.activity ?? [];
+    expect(feed.filter((entry) => entry.title === "Repair tool file")).toHaveLength(4);
+    expect(logDump(buildId)).toContain("wrote src/tools/list_customers.ts from the tool spec");
+    expect(await listMcpTools(dir)).toHaveLength(4);
+  });
+
+  it("catches a server startup crash in the build, shows its stderr and exit code, and recovers on the fix", async () => {
+    const provider = createScriptedBuilder({ startupCrashFirst: true });
+    const { buildId } = buildManager.start({ brief: BRIEF }, { provider, model: "fake-builder", providerId: "ollama-local", label: "Ollama local" });
+    const done = await waitForDone(buildId);
+    const view = buildManager.get(buildId);
+
+    expect(done.status, logDump(buildId)).toBe("ready");
+    expect(view?.metrics.attempts).toBe(2);
+    const feed = view?.activity ?? [];
+    const failedCheck = feed.find((entry) => entry.title === "Server startup check" && entry.status === "fail");
+    expect(failedCheck).toBeDefined();
+    expect(failedCheck?.text).toContain("startup crash test");
+    expect(failedCheck?.text).toContain("exit code 1");
+    expect(failedCheck?.text).not.toContain("Connection closed");
+    expect(feed.some((entry) => entry.title === "Server startup check" && entry.status === "ok")).toBe(true);
+    const logs = logDump(buildId);
+    expect(logs).toContain("server startup check failed");
+    expect(logs).toContain("server started and tools/list answered with 4 tools");
+    const fixCall = provider.calls.find((call) => (call.messages[0]?.content ?? "").includes("failed verification"));
+    expect(fixCall?.messages[1]?.content).toContain("startup crash test");
+    expect(fixCall?.messages[1]?.content).toContain("exit code 1");
+  });
+
+  it("stops on a repeated missing-import error and names the missing file and project folder plainly", async () => {
+    const provider = createScriptedBuilder({ alwaysBrokenImport: true });
+    const { buildId } = buildManager.start({ brief: BRIEF }, { provider, model: "fake-builder", providerId: "ollama-local", label: "Ollama local" });
+    const done = await waitForDone(buildId);
+    const view = buildManager.get(buildId);
+    const { dir } = getServer(done.slug);
+
+    expect(done.status).toBe("failed");
+    expect(view?.metrics.attempts).toBe(2);
+    const feed = view?.activity ?? [];
+    const finalError = feed.at(-1);
+    expect(finalError?.kind).toBe("error");
+    expect(finalError?.title).toContain("src/missing.ts");
+    expect(finalError?.text).toContain("src/missing.ts");
+    expect(finalError?.text).toContain(dir);
+    expect(finalError?.text).toContain("same error happened again");
+    expect(view?.error).toContain("src/missing.ts");
+    expect(view?.error).toContain(dir);
+    expect(logDump(buildId)).toContain("stopping now");
   });
 });

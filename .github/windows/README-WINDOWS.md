@@ -1,4 +1,4 @@
-# Anvil for Windows (v0.3.2)
+# Anvil for Windows (v0.3.3)
 
 Anvil is a local desktop app that builds and verifies MCP servers with your own model API.
 Nothing is sent anywhere except the model provider you choose.
@@ -9,9 +9,9 @@ You do not need this zip to install Anvil. The release has the installers as sep
 
 | File | What it is |
 | --- | --- |
-| `Anvil-Setup.exe` | The Windows installer under a stable name. Same file as `Anvil_0.3.2_x64-setup.exe`. |
-| `Anvil_0.3.2_x64-setup.exe` | NSIS installer for Windows 10 and Windows 11 (x64). Installs for the current user and adds a Start menu entry. |
-| `Anvil_0.3.2_x64_en-US.msi` | MSI package for the same app, for managed or scripted installs. |
+| `Anvil-Setup.exe` | The Windows installer under a stable name. Same file as `Anvil_0.3.3_x64-setup.exe`. |
+| `Anvil_0.3.3_x64-setup.exe` | NSIS installer for Windows 10 and Windows 11 (x64). Installs for the current user and adds a Start menu entry. |
+| `Anvil_0.3.3_x64_en-US.msi` | MSI package for the same app, for managed or scripted installs. |
 | `anvil-windows.zip` | The NSIS installer, the MSI, a portable copy and this README. |
 
 The portable copy is `portable/Anvil.exe` plus `portable/server/`. Keep the `server` folder next to
@@ -23,16 +23,20 @@ choose **More info**, then **Run anyway**.
 
 ## Install and run
 
-1. Run `Anvil-Setup.exe` (or `Anvil_0.3.2_x64-setup.exe`) and follow the installer.
+1. Run `Anvil-Setup.exe` (or `Anvil_0.3.3_x64-setup.exe`) and follow the installer.
 2. Open **Anvil** from the Start menu.
 3. The window opens maximized, with the normal Windows title bar and no sidebar. A dark
    "Starting Anvil…" screen appears at once. The window then opens the app with one toolbar row
    at the top (plain-text tabs and the engine status). It only opens the app after the local
    server has answered and reported that its project template files are present. On a slow first
    start this can take a while; the screen shows how long it has waited.
-4. If the server cannot start, the window says what happened in one sentence, shows the path of
-   the log file (`%USERPROFILE%\Anvil\logs\backend.log`), and offers **Retry** and **Quit**.
-   Press **Retry** after fixing the cause, or open the log file and check the last lines.
+4. Before the server starts, Anvil checks every project template file under `server/templates`
+   against the full set built into `Anvil.exe` and restores any missing or incomplete file. If a
+   template still cannot be written, the window names the missing file(s) and offers **Repair**,
+   never a raw path. If the server cannot start for another reason, the window says what happened
+   in one sentence, shows the path of the log file (`%USERPROFILE%\Anvil\logs\backend.log`), and
+   offers **Repair**, **Retry** and **Quit**. Press **Repair** for missing template files, press
+   **Retry** after fixing another cause, or open the log file and check the last lines.
 5. Open **Model API** and connect a model:
    - **Ollama local**: install Ollama for Windows, run `ollama serve`, then press **Test connection**. It uses `http://127.0.0.1:11434` and needs no key.
    - **Ollama Cloud**: paste your API key from ollama.com, pick or type a model, then press **Test connection**. It uses `https://ollama.com/v1`.
@@ -48,7 +52,14 @@ downloads it if it is missing.
 
 ## In-app updates
 
-On launch, and when you press **Check for updates** on the Model API screen, Anvil asks GitHub for the latest release. If a newer version exists, a small bar under the toolbar says "Anvil <version> is ready" with the size and an **Update** button. Press **Update** to download the installer (you see a progress bar and can press **Cancel**). Anvil checks the file, runs it silently, closes, and opens the new version by itself. Your servers, models and keys stay in `%USERPROFILE%\Anvil` and in Windows Credential Manager. Anvil never installs an update unless you press **Update**.
+On launch, and when you press **Check for updates** on the Model API screen, Anvil asks GitHub for the latest release. If a newer version exists, a small bar under the toolbar says "Anvil <version> is ready" with the size and an **Update** button. Press **Update** to download the installer (you see a progress bar and can press **Cancel**). Anvil checks the file, waits for the old backend and `Anvil.exe` to exit, runs the new installer silently with `/S /UPDATE`, closes, and opens the new version by itself. Your servers, models and keys stay in `%USERPROFILE%\Anvil` and in Windows Credential Manager. Anvil never installs an update unless you press **Update**.
+
+## What changed in v0.3.3
+
+- Fixed missing server template files on Windows installs and updates. Every template file is now embedded in `Anvil.exe`; a startup self-check restores any missing or incomplete file under `server/templates` from that copy. If a template still cannot be found, the app names what is missing and shows a **Repair** button, never a raw path mid-build. Updates wait for the old backend and app to exit before running the installer with `/S /UPDATE`. CI now compares the shipped template list with the installed list for a fresh install in `%LOCALAPPDATA%\Anvil` and for an update over an older partial install.
+- Fixed missing tool files during a build. Each tool is saved as its own file with the exact name `src/registry.ts` imports. If the model drifts to another name or folder, or never writes a file, the build repairs it from the spec without spending a retry. Every relative import under `src/` is a hard gate before a build is called done. The next attempt gets the exact compiler file and line, and if the same error repeats the build stops plainly and names the missing file and project folder.
+- Fixed bare `Connection closed` errors. When a server stops on start, fails the handshake or crashes during `tools/list`, **Test this server** and the build report show the real stderr last lines and the exit code. A generated server must start and answer `tools/list` during the build, before the build is called done.
+- Includes everything from v0.3.2: strict output schemas, 32 MB briefs and the Working claims. No other new features; the pages, toolbar and dark look stay as they are.
 
 ## What changed in v0.3.2
 
@@ -148,7 +159,7 @@ The release notes list a SHA-256 checksum for each of the four Windows files. Ch
 
 ```powershell
 Get-FileHash .\Anvil-Setup.exe -Algorithm SHA256
-Get-FileHash .\Anvil_0.3.2_x64-setup.exe -Algorithm SHA256
-Get-FileHash .\Anvil_0.3.2_x64_en-US.msi -Algorithm SHA256
+Get-FileHash .\Anvil_0.3.3_x64-setup.exe -Algorithm SHA256
+Get-FileHash .\Anvil_0.3.3_x64_en-US.msi -Algorithm SHA256
 Get-FileHash .\anvil-windows.zip -Algorithm SHA256
 ```

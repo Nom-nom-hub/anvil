@@ -1,7 +1,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { StdioClientTransport, getDefaultEnvironment } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { getDefaultEnvironment } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { ServerStdioTransport, plainServerFailure } from "./stdio-transport.js";
 
 export interface McpToolInfo {
   name: string;
@@ -33,50 +34,67 @@ export function builtEntry(projectDir: string): string {
 
 /**
  * Spawns the generated server over stdio with the official MCP client, runs one
- * operation and always shuts the child down. Nothing here is simulated.
+ * operation and always shuts the child down. The server's stderr and exit code are
+ * captured so a crash is reported in plain words, never as a bare "Connection closed".
  */
-async function withClient<T>(projectDir: string, options: McpClientOptions, operation: (client: Client) => Promise<T>): Promise<T> {
+async function withClient<T>(
+  projectDir: string,
+  options: McpClientOptions,
+  operation: (client: Client) => Promise<T>,
+  stage: "start" | "list" = "start",
+): Promise<T> {
   const entry = builtEntry(projectDir);
   if (!fs.existsSync(entry)) {
     throw new Error("This server is not built yet: dist/server.js is missing.");
   }
   const timeoutMs = options.timeoutMs ?? 60_000;
-  const transport = new StdioClientTransport({
+  const env = { ...getDefaultEnvironment(), ...(options.env ?? {}) };
+  const secrets = Object.values(options.env ?? {}).filter((value) => typeof value === "string" && value.length >= 4);
+  const transport = new ServerStdioTransport({
     command: process.execPath,
     args: [entry, "--stdio"],
     cwd: projectDir,
-    env: { ...getDefaultEnvironment(), ...(options.env ?? {}) },
-    stderr: "pipe",
-  });
-  transport.stderr?.on("data", () => {
-    // The generated server logs one readiness line to stderr. Keep it out of Anvil's output.
+    env,
   });
   const client = new Client({ name: "anvil-inspector", version: "0.1.0" });
   let timer: NodeJS.Timeout | undefined;
+  let timedOut = false;
+  const deadline = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => {
+      timedOut = true;
+      reject(new Error(`The server did not answer within ${Math.round(timeoutMs / 1000)}s.`));
+    }, timeoutMs);
+  });
   try {
-    await client.connect(transport);
-    const timeout = new Promise<never>((_resolve, reject) => {
-      timer = setTimeout(() => reject(new Error(`The server did not answer within ${Math.round(timeoutMs / 1000)}s.`)), timeoutMs);
-    });
-    return await Promise.race([operation(client), timeout]);
+    await Promise.race([client.connect(transport), deadline]);
+    return await Promise.race([operation(client), deadline]);
+  } catch (error) {
+    if (timedOut) throw error;
+    throw new Error(plainServerFailure(transport, error, { secrets, whileListing: stage === "list" }));
   } finally {
     if (timer) clearTimeout(timer);
     await client.close().catch(() => undefined);
+    await transport.close().catch(() => undefined);
   }
 }
 
 export async function listMcpTools(projectDir: string, options: McpClientOptions = {}): Promise<McpToolInfo[]> {
-  return withClient(projectDir, options, async (client) => {
-    const result = await client.listTools();
-    return result.tools.map((tool) => ({
-      name: tool.name,
-      title: tool.title,
-      description: tool.description,
-      inputSchema: (tool.inputSchema ?? {}) as Record<string, unknown>,
-      outputSchema: (tool.outputSchema ?? null) as Record<string, unknown> | null,
-      annotations: (tool.annotations ?? {}) as Record<string, unknown>,
-    }));
-  });
+  return withClient(
+    projectDir,
+    options,
+    async (client) => {
+      const result = await client.listTools();
+      return result.tools.map((tool) => ({
+        name: tool.name,
+        title: tool.title,
+        description: tool.description,
+        inputSchema: (tool.inputSchema ?? {}) as Record<string, unknown>,
+        outputSchema: (tool.outputSchema ?? null) as Record<string, unknown> | null,
+        annotations: (tool.annotations ?? {}) as Record<string, unknown>,
+      }));
+    },
+    "list",
+  );
 }
 
 export async function callMcpTool(projectDir: string, name: string, args: unknown, options: McpClientOptions = {}): Promise<McpCallOutcome> {

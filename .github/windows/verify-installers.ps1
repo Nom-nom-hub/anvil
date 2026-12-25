@@ -1,6 +1,9 @@
 # Checks that the built NSIS installer and the MSI package both contain the
 # app exe and the bundled `server` folder (node.exe, the built server, the
 # built UI and the server dependencies). Runs on the windows-latest release job.
+# It also compares the shipped template list with the installed list for a
+# fresh per-user install in %LOCALAPPDATA%\Anvil and for an update over an
+# older partial install (/S /UPDATE).
 #
 # Failures are written as ::error:: annotations so the exact reason is visible
 # from the checks API, not only in the step log.
@@ -83,30 +86,41 @@ try {
   Write-Host "NSIS installer: $($setup.FullName)"
   Write-Host "MSI package: $($msi.FullName)"
 
-  # 1. NSIS installer: silent per-user install, then locate Anvil.exe.
-  $nsisDir = Join-Path $env:RUNNER_TEMP "anvil-nsis-check"
-  Remove-Item -Recurse -Force $nsisDir -ErrorAction SilentlyContinue
-  $proc = Start-Process $setup.FullName -ArgumentList "/S", "/D=$nsisDir" -Wait -PassThru
-  Write-Host "NSIS installer exit code: $($proc.ExitCode)"
-  $searchDirs = @(
-    $nsisDir,
-    (Join-Path $env:LOCALAPPDATA "Anvil"),
-    (Join-Path $env:LOCALAPPDATA "Programs\Anvil"),
-    (Join-Path $env:ProgramFiles "Anvil")
-  )
-  $nsisExe = $null
-  foreach ($dir in $searchDirs) {
-    if ($nsisExe) { break }
-    if (Test-Path $dir) {
-      $nsisExe = Get-ChildItem $dir -Recurse -Filter "Anvil.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
+  # 1. NSIS installer: fresh silent per-user install into the real default folder
+  #    %LOCALAPPDATA%\Anvil (no /D), then compare the full shipped template list.
+  $defaultDir = Join-Path $env:LOCALAPPDATA "Anvil"
+  Remove-Item -Recurse -Force $defaultDir -ErrorAction SilentlyContinue
+  $proc = Start-Process $setup.FullName -ArgumentList "/S" -Wait -PassThru
+  Write-Host "NSIS fresh install exit code: $($proc.ExitCode)"
+  if ($proc.ExitCode -ne 0) { Fail "The NSIS fresh install failed with exit code $($proc.ExitCode)" }
+  if (-not (Test-Path -PathType Leaf (Join-Path $defaultDir "Anvil.exe"))) {
+    $searchDirs = @(
+      $defaultDir,
+      (Join-Path $env:LOCALAPPDATA "Programs\Anvil"),
+      (Join-Path $env:ProgramFiles "Anvil")
+    )
+    $seen = ($searchDirs | ForEach-Object { Describe $_ }) -join "; "
+    Fail "The fresh NSIS install did not put Anvil.exe in $defaultDir. Checked: $seen"
+  }
+  Write-Host "NSIS fresh install folder: $defaultDir"
+  Test-ServerFolder $defaultDir "The fresh NSIS install"
+
+  # 1b. Update over an older partial install: delete shipped template files, then
+  #     run the same silent update command the app uses (/S /UPDATE). The installed
+  #     template list must again equal the shipped list with no missing files.
+  $partialFiles = @("project/vitest.config.ts", "project/Dockerfile.tpl")
+  foreach ($rel in $partialFiles) {
+    if ($repoTemplateFiles -contains $rel) {
+      Remove-Item -Force (Join-Path $defaultDir "server/templates/$rel") -ErrorAction SilentlyContinue
     }
   }
-  if (-not $nsisExe) {
-    $seen = ($searchDirs | ForEach-Object { Describe $_ }) -join "; "
-    Fail "The NSIS installer did not put Anvil.exe on disk. Checked: $seen"
+  if (Test-Path (Join-Path $defaultDir "server/templates/project/vitest.config.ts")) {
+    Fail "Could not simulate an older partial install: project/vitest.config.ts was not removed before the update"
   }
-  Write-Host "NSIS install folder: $($nsisExe.DirectoryName)"
-  Test-ServerFolder $nsisExe.DirectoryName "The NSIS install"
+  $proc = Start-Process $setup.FullName -ArgumentList "/S", "/UPDATE" -Wait -PassThru
+  Write-Host "NSIS update exit code: $($proc.ExitCode)"
+  if ($proc.ExitCode -ne 0) { Fail "The NSIS update over an older install failed with exit code $($proc.ExitCode)" }
+  Test-ServerFolder $defaultDir "The NSIS update over an older install"
 
   # 2. MSI package: administrative install extracts the payload without installing it.
   $msiDir = Join-Path $env:RUNNER_TEMP "anvil-msi-check"
@@ -120,7 +134,7 @@ try {
   }
   Write-Host "MSI payload app folder: $($msiExe.DirectoryName)"
   Test-ServerFolder $msiExe.DirectoryName "The MSI payload"
-  Write-Host "VERIFY INSTALLERS PASSED: NSIS install and MSI payload both contain Anvil.exe, the server folder and all $($repoTemplateFiles.Count) files of the project templates tree under server/templates."
+  Write-Host "VERIFY INSTALLERS PASSED: fresh NSIS install, NSIS update over an older partial install and MSI payload all contain Anvil.exe, the server folder and all $($repoTemplateFiles.Count) files of the project templates tree under server/templates."
 } catch {
   Write-Host "VERIFY INSTALLERS FAILED: $($_.Exception.Message)"
   exit 1

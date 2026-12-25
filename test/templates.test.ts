@@ -112,15 +112,20 @@ describe("project template resolution", () => {
     }
     expect(caught).toBeInstanceOf(TemplateFileError);
     const error = caught as TemplateFileError;
-    expect(error.message).toBe(TEMPLATE_MISSING_MESSAGE);
+    expect(error.message).toContain("project/vitest.config.ts");
+    expect(error.message).toContain("missing from the install");
+    expect(error.message).toContain("Press Repair");
     expect(error.message).not.toContain("ENOENT");
     expect(error.message).not.toContain(root);
+    expect(error.relativePath).toBe("project/vitest.config.ts");
     expect(error.code).toBe("ENOENT");
     expect(error.filePath).toContain(path.join("server", "templates", "project", "vitest.config.ts"));
     const plain = plainBuildError(error);
-    expect(plain.message).toBe(TEMPLATE_MISSING_MESSAGE);
+    expect(plain.message).toBe(error.message);
+    expect(plain.message).not.toContain(root);
     expect(plain.detail).toContain("vitest.config.ts");
     expect(plain.detail).toContain("ENOENT");
+    expect(TEMPLATE_MISSING_MESSAGE).toContain("Reinstall Anvil");
   });
 
   it("turns local file errors into plain words and keeps model and API errors unchanged", () => {

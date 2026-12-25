@@ -351,8 +351,9 @@ export class UpdateManager {
   }
 
   /**
-   * Runs the verified installer silently (/S) through a small helper script that
-   * waits for Anvil to close, then starts the installed Anvil.exe again.
+   * Runs the verified installer silently (/S /UPDATE) through a small helper script
+   * that waits for the old backend and Anvil.exe to exit (so no locked node.exe or
+   * partially copied templates remain), then starts the installed Anvil.exe again.
    */
   install(): UpdateStatus {
     if (this.state.state === "downloading") throw new Error("The update is still downloading.");
@@ -374,10 +375,31 @@ export class UpdateManager {
       this.options.localAppData ?? process.env.LOCALAPPDATA ?? path.join(os.homedir(), "AppData", "Local");
     const installedExe = path.join(localAppData, "Anvil", "Anvil.exe");
     const scriptPath = path.join(this.tempDir, "install-anvil-update.cmd");
+    const oldPid = process.pid;
     const script = [
       "@echo off",
-      "ping -n 4 127.0.0.1 >nul",
-      `"${this.installerPath}" /S`,
+      "setlocal",
+      `set "OLD_PID=${oldPid}"`,
+      "set /a WAITED=0",
+      ":wait_backend",
+      "tasklist /FI \"PID eq %OLD_PID%\" /NH 2>nul | find \"%OLD_PID%\" >nul",
+      "if errorlevel 1 goto wait_app",
+      "set /a WAITED+=1",
+      "if %WAITED% GEQ 30 goto wait_app",
+      "ping -n 2 127.0.0.1 >nul",
+      "goto wait_backend",
+      ":wait_app",
+      "set /a APP_WAITED=0",
+      ":wait_app_loop",
+      "tasklist /FI \"IMAGENAME eq Anvil.exe\" /NH 2>nul | find /I \"Anvil.exe\" >nul",
+      "if errorlevel 1 goto run_update",
+      "set /a APP_WAITED+=1",
+      "if %APP_WAITED% GEQ 15 goto run_update",
+      "ping -n 2 127.0.0.1 >nul",
+      "goto wait_app_loop",
+      ":run_update",
+      `"${this.installerPath}" /S /UPDATE`,
+      "if errorlevel 1 exit /b %errorlevel%",
       `if exist "${installedExe}" start "" "${installedExe}"`,
       "exit /b 0",
     ].join("\r\n");

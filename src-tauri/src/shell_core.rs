@@ -32,6 +32,101 @@ pub fn health_url(port: u16) -> String {
 pub const TEMPLATE_MISSING_MESSAGE: &str =
     "Anvil could not start the project template. A file it needs is missing from the install. Reinstall Anvil.";
 
+/// Plain message naming the template files that are still missing.
+pub fn template_missing_message(missing: &[String]) -> String {
+    if missing.is_empty() {
+        return TEMPLATE_MISSING_MESSAGE.to_string();
+    }
+    let shown = if missing.len() <= 5 {
+        missing.join(", ")
+    } else {
+        format!("{}, and {} more", missing[..5].join(", "), missing.len() - 5)
+    };
+    format!(
+        "Anvil's project template files are missing: {shown}. Press Repair to copy them from the app, or install Anvil again."
+    )
+}
+
+/// Template files that are missing or differ from the copy embedded in the app.
+pub fn missing_or_different_templates(dir: &Path, templates: &[(&str, &[u8])]) -> Vec<String> {
+    let root = dir.join("templates");
+    templates
+        .iter()
+        .filter(|(relative, bytes)| {
+            let target = root.join(relative);
+            match std::fs::read(&target) {
+                Ok(actual) => actual != *bytes,
+                Err(_) => true,
+            }
+        })
+        .map(|(relative, _)| (*relative).to_string())
+        .collect()
+}
+
+/// Restores every missing or incomplete template file from the copy inside the app.
+/// Returns the relative paths that could not be written and are still missing.
+pub fn restore_templates(dir: &Path, templates: &[(&str, &[u8])]) -> Vec<String> {
+    let root = dir.join("templates");
+    let mut still_missing = Vec::new();
+    for (relative, bytes) in templates {
+        let target = root.join(relative);
+        if let Ok(actual) = std::fs::read(&target) {
+            if actual == *bytes {
+                continue;
+            }
+        }
+        if let Some(parent) = target.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        if std::fs::write(&target, bytes).is_err() {
+            still_missing.push((*relative).to_string());
+            continue;
+        }
+        match std::fs::read(&target) {
+            Ok(actual) if actual == *bytes => {}
+            _ => still_missing.push((*relative).to_string()),
+        }
+    }
+    still_missing
+}
+
+/// Reads the relative file names from the health JSON `templates.missing` array.
+pub fn missing_templates_from_health(response: &str) -> Vec<String> {
+    let Some(start) = response.find("\"missing\":[") else {
+        return Vec::new();
+    };
+    let rest = &response[start + "\"missing\":[".len()..];
+    let Some(end) = rest.find(']') else {
+        return Vec::new();
+    };
+    let body = &rest[..end];
+    let mut out = Vec::new();
+    let mut chars = body.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch != '"' {
+            continue;
+        }
+        let mut value = String::new();
+        let mut escaped = false;
+        for inner in chars.by_ref() {
+            if escaped {
+                value.push(inner);
+                escaped = false;
+            } else if inner == '\\' {
+                escaped = true;
+            } else if inner == '"' {
+                break;
+            } else {
+                value.push(inner);
+            }
+        }
+        if !value.is_empty() {
+            out.push(value);
+        }
+    }
+    out
+}
+
 /// Result of reading `/api/health`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HealthState {
@@ -467,5 +562,52 @@ mod tests {
             error_script("Bad \"thing\"", "C:\\log.txt"),
             "window.__anvilError && window.__anvilError(\"Bad \\\"thing\\\"\", \"C:\\\\log.txt\")"
         );
+    }
+
+    #[test]
+    fn restores_missing_and_incomplete_templates_and_reports_unwritable_ones() {
+        let tmp = TempDir::new("templates");
+        let server = tmp.dir("server");
+        let templates: &[(&str, &[u8])] = &[
+            ("example-tool.ts", b"example template"),
+            ("project/vitest.config.ts", b"vitest template"),
+        ];
+        assert_eq!(
+            missing_or_different_templates(&server, templates),
+            vec!["example-tool.ts".to_string(), "project/vitest.config.ts".to_string()]
+        );
+
+        // Partial install: one file is missing and one is empty.
+        fs::create_dir_all(server.join("templates")).unwrap();
+        fs::write(server.join("templates").join("example-tool.ts"), b"").unwrap();
+        assert!(restore_templates(&server, templates).is_empty());
+        assert_eq!(
+            fs::read(server.join("templates").join("project").join("vitest.config.ts")).unwrap(),
+            b"vitest template"
+        );
+        assert_eq!(fs::read(server.join("templates").join("example-tool.ts")).unwrap(), b"example template");
+        assert!(missing_or_different_templates(&server, templates).is_empty());
+
+        // A folder where a template file must go cannot be repaired.
+        let blocked = TempDir::new("blocked");
+        let blocked_server = blocked.dir("server");
+        fs::create_dir_all(blocked_server.join("templates").join("project").join("vitest.config.ts")).unwrap();
+        let still = restore_templates(&blocked_server, templates);
+        assert_eq!(still, vec!["project/vitest.config.ts".to_string()]);
+        let message = template_missing_message(&still);
+        assert!(message.contains("project/vitest.config.ts"), "message: {}", message);
+        assert!(message.contains("Repair"), "message: {}", message);
+        assert!(!message.contains("AppData"), "message: {}", message);
+    }
+
+    #[test]
+    fn reads_missing_template_names_from_health_json() {
+        let response = "{\"ok\":true,\"templates\":{\"ok\":false,\"files\":18,\"missing\":[\"project/vitest.config.ts\",\"example-tool.ts\"]}}";
+        assert_eq!(
+            missing_templates_from_health(response),
+            vec!["project/vitest.config.ts".to_string(), "example-tool.ts".to_string()]
+        );
+        assert!(missing_templates_from_health("{\"ok\":true,\"templates\":{\"ok\":true,\"missing\":[]}}").is_empty());
+        assert!(missing_templates_from_health("no json").is_empty());
     }
 }

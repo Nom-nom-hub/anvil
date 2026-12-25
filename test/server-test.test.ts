@@ -11,6 +11,7 @@ import { runCommand } from "../src/server/build/run.js";
 import { scaffoldProject, writeRegistry } from "../src/server/build/scaffold.js";
 import type { ServerSpec } from "../src/server/build/spec.js";
 import { startAnvilServer, type StartedServer } from "../src/server/index.js";
+import { listMcpTools } from "../src/server/mcp.js";
 import { listProjectFiles, writeMeta, type ServerMeta } from "../src/server/projects.js";
 import { SERVER_TEST_TIMEOUT_MS, smallestInputFromSchema, testServer, type ServerTestResult } from "../src/server/server-test.js";
 import type { McpTool, ServerTestToolResult } from "../web/src/api.js";
@@ -630,7 +631,8 @@ describe("Test this server", () => {
     expect(response.status).toBe(200);
     expect(stopResult.status).toBe("failed");
     expect(stopResult.handshake).toBe("failed");
-    expect(stopResult.failureLine).toBe("The server stopped on start: cannot find module ws.");
+    expect(stopResult.failureLine).toBe("The server stopped on start: cannot find module ws (exit code 1).");
+    expect(stopResult.failureLine).not.toContain("Connection closed");
     expect(stopResult.summary).toBe("");
     expect(stopResult.tools).toEqual([]);
     expect(stopResult.total).toBe(0);
@@ -784,7 +786,7 @@ describe("Test this server", () => {
       }),
     );
     expect(failurePanel).toContain('id="testFailure"');
-    expect(failurePanel).toContain("The server stopped on start: cannot find module ws.");
+    expect(failurePanel).toContain("The server stopped on start: cannot find module ws (exit code 1).");
     expect(failurePanel).toContain("Show details");
     expect(failurePanel).toContain("Copy details");
     expect(failurePanel).not.toContain("Require stack:");
@@ -848,6 +850,31 @@ describe("Test this server", () => {
     expect(open).toContain("Hide details");
     expect(open).toContain("RAW SERVER OUTPUT");
     expect(open).toContain("WEATHER_API_KEY=********");
+  });
+});
+
+describe("tools/list failure reporting", () => {
+  it("reports the real stderr and exit code for a crashed server, never a bare Connection closed", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "anvil-mcp-crash-"));
+    try {
+      fs.mkdirSync(path.join(dir, "dist"), { recursive: true });
+      fs.writeFileSync(path.join(dir, "dist", "server.js"), 'require("./tools/trigger_workflow.js");\n', "utf8");
+      let caught: unknown;
+      try {
+        await listMcpTools(dir, { timeoutMs: 5000 });
+      } catch (error) {
+        caught = error;
+      }
+      expect(caught).toBeInstanceOf(Error);
+      const message = (caught as Error).message;
+      expect(message).toContain("Cannot find module './tools/trigger_workflow.js'");
+      expect(message).toContain("exit code 1");
+      expect(message).toContain("Last lines from the server");
+      expect(message).not.toBe("MCP error -32000: Connection closed");
+      expect(message).not.toMatch(/^MCP error -32000: Connection closed$/);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 

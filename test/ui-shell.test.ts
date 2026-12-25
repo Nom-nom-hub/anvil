@@ -79,12 +79,15 @@ describe("desktop app frame", () => {
 
   it("lets the local app page on 127.0.0.1 set the real window title", () => {
     const build = read("src-tauri/build.rs");
-    for (const command of ["retry_start", "quit_app", "set_window_title"]) {
+    for (const command of ["retry_start", "repair_start", "quit_app", "set_window_title"]) {
       expect(build).toContain(`"${command}"`);
     }
     const local = JSON.parse(read("src-tauri/capabilities/default.json")) as { local: boolean; permissions: string[] };
     expect(local.local).toBe(true);
-    expect(local.permissions).toEqual(expect.arrayContaining(["allow-retry-start", "allow-quit-app", "allow-set-window-title"]));
+    expect(local.permissions).toEqual(expect.arrayContaining(["allow-retry-start", "allow-repair-start", "allow-quit-app", "allow-set-window-title"]));
+    expect(shell).toContain("window.__anvilRepair");
+    expect(shell).toContain('window.__anvilInvoke("repair_start")');
+    expect(shell).toContain(">Repair</button>");
     const remote = JSON.parse(read("src-tauri/capabilities/remote-app.json")) as {
       windows: string[];
       local: boolean;
@@ -159,5 +162,9 @@ describe("desktop app frame", () => {
     expect(tauri.bundle.resources).toContain("server/**/*");
     expect(tauri.bundle.resources).toContain("server/templates/**/*");
     expect(tauri.version).toBe(pkg.version);
+    expect(read("src-tauri/Cargo.toml")).toContain(`version = "${pkg.version}"`);
+    expect(read("src-tauri/build.rs")).toContain("embedded_templates");
+    expect(read("src-tauri/build.rs")).toContain("include_bytes!");
+    expect(read("src-tauri/src/lib.rs")).toContain("restore_templates");
   });
 });

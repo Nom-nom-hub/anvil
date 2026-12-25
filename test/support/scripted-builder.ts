@@ -74,7 +74,7 @@ function exampleValue(input: SpecInput): unknown {
  * Produces a correct TypeScript tool file for a spec tool. Used by the scripted test
  * provider so the real build/test pipeline can run without a model.
  */
-export function toolSource(spec: ServerSpec, tool: SpecTool, options: { broken?: boolean } = {}): string {
+export function toolSource(spec: ServerSpec, tool: SpecTool, options: { broken?: boolean; missingImport?: boolean; crashOnLoad?: boolean } = {}): string {
   const schemaFields = tool.inputs
     .map((input) => {
       if (input.name === "confirm") return `  confirm: z.literal(true).describe(${JSON.stringify(input.description ?? "Must be true.")}),`;
@@ -124,7 +124,9 @@ export function toolSource(spec: ServerSpec, tool: SpecTool, options: { broken?:
   }
 
   const brokenLine = options.broken ? `\n    const brokenValue: number = "this breaks the TypeScript build";` : "";
-  return `import { z } from "zod";
+  const missingImport = options.missingImport ? `import "../missing.js";\n` : "";
+  const crashOnLoad = options.crashOnLoad ? `\nthrow new Error("startup crash test");\n` : "";
+  return `${missingImport}import { z } from "zod";
 import { defineTool } from "../tool.js";
 
 const inputSchema = z.strictObject({
@@ -168,14 +170,22 @@ ${request}
     return { items, count: items.length };
   },
 });
-`;
+${crashOnLoad}`;
 }
 
 export interface ScriptedBuilderOptions {
   /** The first write of src/tools/list_customers.ts contains a TypeScript error, to exercise the fix loop. */
   brokenFirstWrite?: boolean;
-  /** Every write and every fix attempt contains a TypeScript error, so the build fails after 3 attempts. */
+  /** Every write and every fix attempt contains a TypeScript error, so the build stops after the repeat. */
   alwaysBroken?: boolean;
+  /** The model writes each tool under a hyphenated name instead of the exact registry filename. */
+  misnamedToolFiles?: boolean;
+  /** The model never writes any tool file; the build must write valid files from the spec itself. */
+  missingToolFiles?: boolean;
+  /** The first build writes a tool that throws at module load, so the server crashes on startup. */
+  startupCrashFirst?: boolean;
+  /** Every write and fix keeps importing ../missing.js, so the same TS2307 repeats. */
+  alwaysBrokenImport?: boolean;
 }
 
 /** Fake provider that plays the Anvil spec + implementation + fix prompts deterministically. */
@@ -192,21 +202,32 @@ export function createScriptedBuilder(options: ScriptedBuilderOptions = {}): Fak
     }
 
     if (system.includes("failed verification")) {
-      const match = lastUser.match(/CURRENT FILES:\n--- (src\/tools\/[a-z0-9_]+\.ts) ---/);
-      const rel = match?.[1] ?? "src/tools/list_customers.ts";
-      const name = rel.replace(/^src\/tools\//, "").replace(/\.ts$/, "");
-      const tool = STRIPE_SPEC.tools.find((item) => item.name === name) ?? STRIPE_SPEC.tools[0]!;
-      return assistantToolCalls([{ id: "call_fix_1", name: "write_file", args: { path: rel, content: toolSource(STRIPE_SPEC, tool) } }]);
+      const mentioned = lastUser.match(/(?:dist|src)\/tools\/([a-z0-9_]+)\.(?:ts|js)/g) ?? [];
+      const names = mentioned.map((item) => item.replace(/^(?:dist|src)\/tools\//, "").replace(/\.(?:ts|js)$/, ""));
+      const wanted = options.alwaysBrokenImport || lastUser.includes("startup crash test") ? "list_customers" : (names[0] ?? "list_customers");
+      const tool = STRIPE_SPEC.tools.find((item) => item.name === wanted) ?? STRIPE_SPEC.tools[0]!;
+      const rel = `src/tools/${tool.name}.ts`;
+      const brokenImport = options.alwaysBrokenImport === true;
+      const broken = options.alwaysBroken === true;
+      return assistantToolCalls([{ id: "call_fix_1", name: "write_file", args: { path: rel, content: toolSource(STRIPE_SPEC, tool, { broken, missingImport: brokenImport }) } }]);
     }
 
     if (system.includes("You write ONE TypeScript file for one MCP tool")) {
+      if (options.missingToolFiles) return assistantText("I did not write a file.");
       const match = lastUser.match(/FILE: src\/tools\/([a-z0-9_]+)\.ts/);
       const tool = STRIPE_SPEC.tools.find((item) => item.name === match?.[1]) ?? STRIPE_SPEC.tools[0]!;
-      const rel = `src/tools/${tool.name}.ts`;
+      const rel = options.misnamedToolFiles ? `src/tools/${tool.name.replace(/_/g, "-")}.ts` : `src/tools/${tool.name}.ts`;
       const broken = options.alwaysBroken === true || (options.brokenFirstWrite === true && tool.name === "list_customers" && !fixHandlerError && toolWrites === 0);
       if (broken) fixHandlerError = true;
+      const crashOnLoad = options.startupCrashFirst === true && toolWrites === 0;
       toolWrites += 1;
-      return assistantToolCalls([{ id: `call_write_${toolWrites}`, name: "write_file", args: { path: rel, content: toolSource(STRIPE_SPEC, tool, { broken }) } }]);
+      return assistantToolCalls([
+        {
+          id: `call_write_${toolWrites}`,
+          name: "write_file",
+          args: { path: rel, content: toolSource(STRIPE_SPEC, tool, { broken, crashOnLoad, missingImport: options.alwaysBrokenImport === true }) },
+        },
+      ]);
     }
 
     return assistantText("ok");
