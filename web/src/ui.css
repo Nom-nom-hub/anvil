@@ -70,7 +70,7 @@
 .update-bar .update-track+.update-pct+.btn{margin-left:0}
 /* Custom dropdowns and the model picker: plain DOM lists that work in WebView2. */
 .dd{position:relative;min-width:0}
-.dd-btn{width:100%;display:flex;align-items:center;justify-content:space-between;gap:10px;text-align:left;background:#0a0c0e;border:1px solid var(--border);border-radius:7px;padding:10px 12px;color:var(--ink);outline:none;transition:border-color .12s,box-shadow .12s}
+.dd-btn{width:100%;display:flex;align-items:center;justify-content:space-between;gap:10px;text-align:left;background:#0a0c0e;border:1px solid var(--border2);border-radius:7px;padding:10px 12px;color:var(--ink);outline:none;transition:border-color .12s,box-shadow .12s}
 .dd-btn:hover{border-color:#343b44}
 .dd-btn:focus-visible,.dd.open .dd-btn{border-color:rgba(110,231,200,.55);box-shadow:0 0 0 3px rgba(110,231,200,.09)}
 .dd-btn:disabled{opacity:.55;cursor:not-allowed}
