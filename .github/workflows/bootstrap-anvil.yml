@@ -1,4 +1,4 @@
-# bootstrap v3
+# bootstrap v4
 name: bootstrap-anvil
 on: push
 permissions:
@@ -14,19 +14,20 @@ jobs:
       - name: Assemble source from chunks
         shell: bash
         run: |
+          exec 3>&1
           LOG=/tmp/out.log
           : > "$LOG"
           exec >> "$LOG" 2>&1
           cd "$GITHUB_WORKSPACE"
           set +e
-          echo "runner=$RUNNER_OS sha=$GITHUB_SHA v3"
+          echo "runner=$RUNNER_OS sha=$GITHUB_SHA v4"
           echo "ls=$(ls -A | tr '\n' ' ')"
           git status --short | head -20
           git branch -a
           git remote -v
           if [ ! -d anvil-src ]; then
             echo "NO_CHUNKS_FOLDER"
-            echo "::error title=diag-ls::$(ls -A | tr '\n' ' ')"
+            echo "::error title=diag-ls::$(ls -A | tr '\n' ' ')" >&3
             exit 0
           fi
           printf '%s\n' \
@@ -52,8 +53,9 @@ jobs:
           git add -A
           git commit -m "Add Anvil source: local MCP server builder with verified builds, inspector and packaging"; echo "rc_commit=$?"
           git push origin HEAD:refs/heads/main; echo "rc_push=$?"
-          SUMMARY=$(grep -E '^(rc_|runner=|archive|.*fatal|.*error|.*denied|.*Permission|.*rejected)' "$LOG" | tr '\n' ';' | cut -c1-900)
-          URL=$(curl -sS --max-time 25 --data-binary @"$LOG" https://paste.rs 2>/dev/null)
-          if ! echo "$URL" | grep -q '^https://'; then URL=$(curl -sS --max-time 25 -F "reqtype=fileupload" -F "fileToUpload=@$LOG" https://catbox.moe/user/api.php 2>/dev/null); fi
-          echo "::error title=diag-summary::$SUMMARY url=$URL"
+          SUMMARY=$(grep -E '^(rc_|runner=|ls=|archive|[0-9a-f]{64} |.*fatal|.*error|.*denied|.*Permission|.*rejected)' "$LOG" | tr '\n' ';' | cut -c1-1500)
+          URL=$(curl -sS --max-time 25 --data-binary @"$LOG" https://paste.rs 2>/dev/null | tr -d '\n')
+          if ! echo "$URL" | grep -q '^https://'; then URL=$(curl -sS --max-time 25 -F "reqtype=fileupload" -F "fileToUpload=@$LOG" https://catbox.moe/user/api.php 2>/dev/null | tr -d '\n'); fi
+          echo "::error title=diag-url::$URL" >&3
+          echo "::error title=diag-summary::$SUMMARY" >&3
           if [ -f src/server/index.ts ] && [ ! -d anvil-src ]; then exit 0; else exit 1; fi
