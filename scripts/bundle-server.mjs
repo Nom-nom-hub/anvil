@@ -186,6 +186,9 @@ fs.mkdirSync(outDir, { recursive: true });
 // 1. Built server code, built UI and package.json.
 copy(path.join(root, "dist-server"), path.join(outDir, "dist-server"));
 copy(path.join(root, "web", "dist"), path.join(outDir, "web", "dist"));
+// Project templates must sit inside the bundled server folder (server/templates):
+// the server resolves them from its own code path, not from the install folder.
+copy(path.join(root, "templates"), path.join(outDir, "templates"));
 fs.copyFileSync(path.join(root, "package.json"), path.join(outDir, "package.json"));
 
 // 2. Production dependencies only, installed in a clean folder.
@@ -211,5 +214,10 @@ const entries = unzipSync(new Uint8Array(await response.arrayBuffer()));
 const nodeKey = Object.keys(entries).find((name) => name.endsWith("/node.exe") || name === "node.exe");
 if (!nodeKey) throw new Error("node.exe not found in the Node.js zip");
 fs.writeFileSync(path.join(outDir, "node.exe"), entries[nodeKey]);
+
+// 4. The bundled server must carry every project template file.
+for (const rel of ["templates/example-tool.ts", "templates/project/vitest.config.ts", "templates/project/Dockerfile.tpl"]) {
+  if (!fs.existsSync(path.join(outDir, rel))) throw new Error(`bundle-server: missing bundled server file ${rel}`);
+}
 
 console.log("bundle-server: wrote", outDir);

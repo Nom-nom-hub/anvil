@@ -1,6 +1,6 @@
 [package]
 name = "anvil"
-version = "0.2.2"
+version = "0.2.3"
 description = "Anvil desktop shell: starts the local Anvil backend and shows its UI in a native window"
 authors = ["Teck"]
 license = "MIT"
