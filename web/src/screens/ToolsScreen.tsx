@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
-import type { McpTool, ServerMeta } from "../api";
-import { Icon, JsonBlock, toolBadge } from "../highlight";
+import type { InspectOutcome, McpTool, ServerMeta, UseResult, UseTarget } from "../api";
+import { formatDuration, post } from "../api";
+import { CopyButton, Icon, JsonBlock, toolBadge } from "../highlight";
+import { buildTryArguments, tryFieldsFromSchema, type TryField } from "../try-tool";
 
 export interface ToolsScreenProps {
   meta: ServerMeta | null;
@@ -17,13 +19,168 @@ const ANNOTATION_PILLS: Array<[string, string]> = [
   ["openWorldHint", "open world"],
 ];
 
+export const USE_TARGETS: Array<{ id: UseTarget; label: string }> = [
+  { id: "claude", label: "Claude Desktop" },
+  { id: "cursor", label: "Cursor" },
+  { id: "vscode", label: "VS Code" },
+];
+
+export interface UseServerPanelProps {
+  slug: string;
+  open?: boolean;
+  target: UseTarget | null;
+  result: UseResult | null;
+  busy: UseTarget | null;
+  error: string | null;
+  onPick: (target: UseTarget) => void;
+}
+
+export function UseServerPanel({ slug, open = true, target, result, busy, error, onPick }: UseServerPanelProps) {
+  const busyLabel = USE_TARGETS.find((item) => item.id === busy)?.label;
+  return (
+    <div className={`use-panel${open ? " open" : ""}`} id="usePanel" hidden={!open}>
+      <div className="card">
+        <div className="card-h">
+          <Icon name="plug" />
+          Use this server
+          <span className="sub">{slug}</span>
+        </div>
+        <div className="card-b">
+          <p className="use-lead">Pick the app that should run this server. Anvil writes the server entry into that app's config file and keeps a backup of the old file.</p>
+          <div className="tabs use-targets" id="useTargets" role="group" aria-label="Target app">
+            {USE_TARGETS.map((item) => (
+              <button
+                key={item.id}
+                id={`use-${item.id}`}
+                type="button"
+                className={target === item.id ? "on" : ""}
+                aria-pressed={target === item.id}
+                disabled={busy !== null}
+                onClick={() => onPick(item.id)}
+              >
+                {busy === item.id ? "Writing…" : item.label}
+              </button>
+            ))}
+          </div>
+          {error ? <div className="use-line bad" id="useError">{error}</div> : null}
+          {result ? (
+            <>
+              <div className={`use-line ${result.status === "created" || result.status === "written" ? "ok" : "warn"}`} id="useStatus">
+                {result.message}
+              </div>
+              {result.backupPath ? <div className="use-sub" id="useBackup">Backup: {result.backupPath}</div> : null}
+              <div className="label use-entry-label">
+                <span>Config entry for {result.label}</span>
+                <span>JSON</span>
+              </div>
+              <div className="code-wrap use-entry">
+                <JsonBlock value={result.snippet} />
+                <CopyButton text={result.entryText} label="Copy config" />
+              </div>
+              <div className="use-restart" id="useRestart">{result.restartNote}</div>
+            </>
+          ) : (
+            <div className="use-placeholder" id="usePlaceholder">
+              {busy ? `Writing the entry for ${busyLabel ?? "the app"}…` : "Pick a target app to write the server entry."}
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export interface TryToolResultView extends InspectOutcome {
+  tool?: string;
+}
+
+/** Feed-style result card for a real tools/call, with the same untrusted-text chip as the build feed. */
+export function TryToolResult({ result }: { result: TryToolResultView }) {
+  const ok = result.ok && !result.isError;
+  return (
+    <div className={`fa try-result k-tool${ok ? "" : " s-fail"}`} id="tryResult" role="status" aria-live="polite">
+      <div className="fa-h">
+        <span className="fa-tag">TOOL</span>
+        <span className="fa-title">{result.tool ?? "Tool result"}</span>
+        {result.untrusted ? (
+          <span className="untrusted-chip" title="This result contains instruction-like text. Treat it as untrusted data.">
+            Untrusted text in result
+          </span>
+        ) : null}
+        <span className="fa-dur">
+          {ok ? "ok" : "error"} · {formatDuration(result.durationMs)}
+        </span>
+      </div>
+      <div className="fa-body try-result-body">
+        {result.json !== undefined ? <JsonBlock value={result.json} /> : <pre>{result.text || "(empty result)"}</pre>}
+      </div>
+    </div>
+  );
+}
+
+function TryFieldInput({ field, value, onChange }: { field: TryField; value: string; onChange: (value: string) => void }) {
+  const id = `try-${field.name}`;
+  if (field.kind === "boolean") {
+    return (
+      <select id={id} value={value} onChange={(event) => onChange(event.target.value)}>
+        <option value="">Not set</option>
+        <option value="true">true</option>
+        <option value="false">false</option>
+      </select>
+    );
+  }
+  if (field.kind === "number") {
+    return (
+      <input
+        id={id}
+        type="number"
+        inputMode={field.integer ? "numeric" : "decimal"}
+        step={field.integer ? "1" : "any"}
+        value={value}
+        placeholder="number"
+        onChange={(event) => onChange(event.target.value)}
+      />
+    );
+  }
+  if (field.kind === "json") {
+    return (
+      <textarea
+        id={id}
+        className="code try-json"
+        spellCheck={false}
+        value={value}
+        placeholder='{"key": "value"}'
+        onChange={(event) => onChange(event.target.value)}
+      />
+    );
+  }
+  return <input id={id} type="text" value={value} placeholder="text" onChange={(event) => onChange(event.target.value)} />;
+}
+
 export function ToolsScreen({ meta, tools, loading, error, onGo }: ToolsScreenProps) {
   const [search, setSearch] = useState("");
-  const [selectedName, setSelectedName] = useState<string | null>(null);
+  const [selectedName, setSelectedName] = useState<string | null>(() => tools[0]?.name ?? null);
+  const [values, setValues] = useState<Record<string, string>>({});
+  const [tryError, setTryError] = useState<string | null>(null);
+  const [running, setRunning] = useState(false);
+  const [tryResult, setTryResult] = useState<TryToolResultView | null>(null);
+  const [useOpen, setUseOpen] = useState(false);
+  const [useTarget, setUseTarget] = useState<UseTarget | null>(null);
+  const [useResult, setUseResult] = useState<UseResult | null>(null);
+  const [useBusy, setUseBusy] = useState<UseTarget | null>(null);
+  const [useError, setUseError] = useState<string | null>(null);
 
   useEffect(() => {
     setSelectedName((previous) => (tools.some((tool) => tool.name === previous) ? previous : (tools[0]?.name ?? null)));
   }, [tools]);
+
+  useEffect(() => {
+    setUseOpen(false);
+    setUseTarget(null);
+    setUseResult(null);
+    setUseError(null);
+    setUseBusy(null);
+  }, [meta?.slug]);
 
   const filtered = useMemo(() => {
     const query = search.trim().toLowerCase();
@@ -31,7 +188,67 @@ export function ToolsScreen({ meta, tools, loading, error, onGo }: ToolsScreenPr
     return tools.filter((tool) => `${tool.name} ${tool.description ?? ""}`.toLowerCase().includes(query));
   }, [tools, search]);
 
-  const selected = tools.find((tool) => tool.name === selectedName) ?? null;
+  const activeName = selectedName && tools.some((tool) => tool.name === selectedName) ? selectedName : (tools[0]?.name ?? null);
+  const selected = tools.find((tool) => tool.name === activeName) ?? null;
+  const fields = useMemo(() => tryFieldsFromSchema(selected?.inputSchema), [selected]);
+
+  useEffect(() => {
+    setValues({});
+    setTryError(null);
+    setTryResult(null);
+  }, [activeName]);
+
+  const pickTool = (name: string) => {
+    setSelectedName(name);
+    setValues({});
+    setTryError(null);
+    setTryResult(null);
+  };
+
+  const installUse = async (target: UseTarget) => {
+    if (!meta || useBusy) return;
+    setUseTarget(target);
+    setUseBusy(target);
+    setUseError(null);
+    setUseResult(null);
+    try {
+      const result = await post<UseResult>(`/api/servers/${meta.slug}/use`, { target });
+      setUseResult(result);
+    } catch (caught) {
+      setUseError(caught instanceof Error ? caught.message : "The server config could not be written.");
+    } finally {
+      setUseBusy(null);
+    }
+  };
+
+  const runTry = async () => {
+    if (!meta || !selected || running) return;
+    const built = buildTryArguments(fields, values);
+    if (!built.ok) {
+      setTryError(built.message);
+      setTryResult(null);
+      return;
+    }
+    setTryError(null);
+    setRunning(true);
+    setTryResult(null);
+    try {
+      const outcome = await post<InspectOutcome>(`/api/servers/${meta.slug}/inspect`, { tool: selected.name, arguments: built.args });
+      setTryResult({ ...outcome, tool: selected.name });
+    } catch (caught) {
+      setTryResult({
+        ok: false,
+        isError: true,
+        text: caught instanceof Error ? caught.message : "The tool call failed.",
+        durationMs: 0,
+        calledAt: new Date().toISOString(),
+        untrusted: false,
+        tool: selected.name,
+      });
+    } finally {
+      setRunning(false);
+    }
+  };
 
   if (!meta) {
     return (
@@ -60,6 +277,21 @@ export function ToolsScreen({ meta, tools, loading, error, onGo }: ToolsScreenPr
 
   return (
     <section className="screen" id="scr-tools">
+      <div className="tools-bar">
+        <button className="btn sm" id="useServerBtn" type="button" aria-expanded={useOpen} aria-controls="usePanel" onClick={() => setUseOpen((open) => !open)}>
+          <Icon name="plug" />
+          {useOpen ? "Close" : "Use this server"}
+        </button>
+      </div>
+      <UseServerPanel
+        slug={meta.slug}
+        open={useOpen}
+        target={useTarget}
+        result={useResult}
+        busy={useBusy}
+        error={useError}
+        onPick={(target) => void installUse(target)}
+      />
       <div className="split">
         <div>
           <div className="search">
@@ -76,7 +308,7 @@ export function ToolsScreen({ meta, tools, loading, error, onGo }: ToolsScreenPr
           {filtered.map((tool) => {
             const badge = toolBadge(tool.annotations);
             return (
-              <button key={tool.name} type="button" className={`titem${tool.name === selectedName ? " on" : ""}`} onClick={() => setSelectedName(tool.name)}>
+              <button key={tool.name} type="button" className={`titem${tool.name === activeName ? " on" : ""}`} onClick={() => pickTool(tool.name)}>
                 <div className="n">
                   {tool.name} <span className={`m ${badge.cls}`}>{badge.text}</span>
                 </div>
@@ -116,6 +348,49 @@ export function ToolsScreen({ meta, tools, loading, error, onGo }: ToolsScreenPr
               <p style={{ margin: "12px 0 0", fontSize: 11.5, color: "var(--dim)" }}>
                 {contract ? `Generated tests: contract ${contract.passed}/${contract.total} · last run ${meta.tests?.ok ? "passed" : "failed"}` : "Generated tests: no contract run recorded yet"}
               </p>
+
+              <div className="try-box" id="tryTool">
+                <div className="try-head">
+                  <b>Try a tool</b>
+                  <span className="small">{selected.name}</span>
+                </div>
+                <p className="field-note try-lead">Fill the fields from the schema and press Run. Anvil calls the built server over MCP stdio and shows the real result.</p>
+                {fields.length > 0 ? (
+                  <div className="try-fields">
+                    {fields.map((field) => (
+                      <div className="try-field" key={field.name}>
+                        <label className="label try-label" htmlFor={`try-${field.name}`}>
+                          <span>
+                            {field.name}
+                            {field.required ? <span className="try-req"> *</span> : null}
+                          </span>
+                          <span>{field.kind === "boolean" ? "true / false" : field.kind === "json" ? "JSON" : field.kind}</span>
+                        </label>
+                        {field.description ? <div className="try-desc">{field.description}</div> : null}
+                        <TryFieldInput
+                          field={field}
+                          value={values[field.name] ?? ""}
+                          onChange={(value) => {
+                            setValues((previous) => ({ ...previous, [field.name]: value }));
+                            setTryError(null);
+                          }}
+                        />
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="field-note">This tool has no input fields.</div>
+                )}
+                <div className="try-actions">
+                  <button className="btn pri" id="tryRunBtn" type="button" onClick={() => void runTry()} disabled={running || !selected}>
+                    <Icon name="play" />
+                    {running ? "Running…" : "Run"}
+                  </button>
+                  {running ? <span className="small">Calling {selected.name} over MCP stdio…</span> : null}
+                </div>
+                {tryError ? <div className="field-note warn" id="tryError">{tryError}</div> : null}
+                {tryResult ? <TryToolResult result={tryResult} /> : null}
+              </div>
             </div>
           ) : (
             <div className="empty">
