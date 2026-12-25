@@ -13,12 +13,16 @@ import { scaffoldProject, writeProjectFile, writeRegistry } from "./scaffold.js"
 import { plainBuildError } from "./templates.js";
 import { scanProject, type SecurityReport } from "./security.js";
 import {
+  checkGeneratedToolSet,
   failureSignature,
   findMissingSourceImports,
   formatMissingImports,
+  formatToolSetIssues,
   parseMissingFile,
   plainBuildFailureMessage,
+  repairHelperMisuse,
   repairToolFiles,
+  type HelperRepair,
   type ToolRepair,
 } from "./source-check.js";
 import { slugify, type ServerSpec } from "./spec.js";
@@ -358,6 +362,13 @@ export class BuildManager {
     }
   }
 
+  private recordHelperRepairs(view: BuildView, repairs: HelperRepair[], log: LogFn, activity: ActivityFn): void {
+    for (const repair of repairs) {
+      log("warn", `  repaired helper misuse in ${repair.path} (line ${repair.line}): ${repair.change}`);
+      activity({ kind: "write", status: "ok", title: "Repair helper usage", text: `${repair.path} (${repair.change})` });
+    }
+  }
+
   private failRunningStep(view: BuildView): void {
     for (const step of view.steps) {
       if (step.status === "running") this.setStep(view, step.key, "failed");
@@ -471,6 +482,8 @@ export class BuildManager {
     }
     const initialRepairs = repairToolFiles(projectDir, spec);
     this.recordToolRepairs(view, initialRepairs, log, activity);
+    const initialHelperRepairs = repairHelperMisuse(projectDir);
+    this.recordHelperRepairs(view, initialHelperRepairs, log, activity);
     this.setStep(view, "implementation", "done");
     activity({ kind: "phase", status: "ok", title: "Implementation with typed schemas", text: `The model wrote ${writes.written.length} of ${spec.tools.length} tool files${writes.missing.length > 0 ? `; missing: ${writes.missing.join(", ")}` : ""}.`, startedAt: implementationStarted, durationMs: Date.now() - implementationStarted });
 
@@ -479,10 +492,53 @@ export class BuildManager {
     const testHolder: { summary: TestSummary | null } = { summary: null };
     let feedback = "";
     let verified = false;
+    let emptyFix = false;
     const seenSignatures = new Set<string>();
     let repeatedFailure = false;
 
-    for (let attempt = 1; attempt <= MAX_ATTEMPTS && !verified; attempt += 1) {
+    // Set-wide tool check before the first verification: every generated tool file is
+    // checked against the scaffold's real helper shapes. Known missing-.content misuse
+    // was already repaired directly above; deeper helper misuse goes to one fix step now.
+    const preIssues = checkGeneratedToolSet(projectDir);
+    if (preIssues.length === 0) {
+      log("dim", "  tool set compile check passed: all generated tool files are consistent as one set");
+      activity({ kind: "tool", status: "ok", title: "Tool set compile check", text: "All generated tool files compile as one set." });
+    } else {
+      let issueText = formatToolSetIssues(preIssues);
+      log("warn", `  tool set compile check failed before verification: ${preIssues.length} helper misuse(s) in generated tool files`);
+      for (const line of issueText.split("\n").slice(0, 8)) log("warn", `  ${line}`);
+      activity({ kind: "tool", status: "fail", title: "Tool set compile check failed", text: issueText.slice(0, 900) });
+      feedback = `Tool set compile check failed before verification:\n${issueText}`;
+      log("accent", `> sending the tool set compile error back to ${model} for a fix before verification`);
+      const preFixStarted = Date.now();
+      const preChanged = await fixProject(provider, model, spec, projectDir, feedback, emitWrite, log, activity, signal);
+      abortIfStopped();
+      if (preChanged === 0) {
+        emptyFix = true;
+        activity({ kind: "attempt", status: "fail", title: "Pre-verification fix done", text: "The model did not change any file after the read and retry, so Anvil stopped instead of running verification.", startedAt: preFixStarted, durationMs: Date.now() - preFixStarted });
+        log("error", "  the model did not change any file after the retry; stopping now");
+      } else {
+        activity({ kind: "attempt", status: "ok", title: "Pre-verification fix done", text: `The model rewrote ${preChanged} file(s).`, startedAt: preFixStarted, durationMs: Date.now() - preFixStarted });
+        const postRepairs = repairToolFiles(projectDir, spec);
+        this.recordToolRepairs(view, postRepairs, log, activity);
+        const postHelperRepairs = repairHelperMisuse(projectDir);
+        this.recordHelperRepairs(view, postHelperRepairs, log, activity);
+        const remainingIssues = checkGeneratedToolSet(projectDir);
+        if (remainingIssues.length === 0) {
+          log("ok", "  tool set compile check passed after the fix");
+          activity({ kind: "tool", status: "ok", title: "Tool set compile check", text: "All generated tool files compile as one set after the fix." });
+        } else {
+          issueText = formatToolSetIssues(remainingIssues);
+          const remainingLines = issueText.split("\n").slice(0, 8);
+          for (const line of remainingLines) log("warn", `  ${line}`);
+          log("warn", `  tool set compile check still reports ${remainingIssues.length} issue(s); verification will feed them back`);
+          activity({ kind: "tool", status: "fail", title: "Tool set compile check", text: issueText.slice(0, 900) });
+          feedback = `Tool set compile check failed before verification:\n${issueText}`;
+        }
+      }
+    }
+
+    for (let attempt = 1; attempt <= MAX_ATTEMPTS && !verified && !emptyFix; attempt += 1) {
       abortIfStopped();
       const attemptStarted = Date.now();
       const attemptCallId = `verify-${attempt}-${attemptStarted}`;
@@ -490,16 +546,25 @@ export class BuildManager {
       feedback = "";
       activity({ kind: "attempt", status: "run", callId: attemptCallId, title: `Verification attempt ${attempt} of ${MAX_ATTEMPTS}`, text: "Checking tool files and imports, installing dependencies, building with tsc, starting the server and running the generated tests.", startedAt: attemptStarted });
 
-      // Direct repair and the hard source gate: every tool file and every relative import must exist before commands run.
+      // Direct repair and the hard source gate: every tool file, helper use and relative import must be valid before commands run.
       const repairs = repairToolFiles(projectDir, spec);
       this.recordToolRepairs(view, repairs, log, activity);
+      const helperRepairs = repairHelperMisuse(projectDir);
+      this.recordHelperRepairs(view, helperRepairs, log, activity);
       const missingImports = findMissingSourceImports(projectDir);
+      const toolSetIssues = missingImports.length === 0 ? checkGeneratedToolSet(projectDir) : [];
       if (missingImports.length > 0) {
         feedback = `Source check failed before build:\n${formatMissingImports(missingImports)}`;
         log("error", `  source check failed: ${missingImports.length} relative import(s) point at files that do not exist`);
         for (const item of missingImports.slice(0, 8)) {
           log("error", `  ${item.importer}(${item.line},${item.column}): missing module '${item.specifier}' (expected ${item.expectedFile})`);
         }
+      } else if (toolSetIssues.length > 0) {
+        const issueText = formatToolSetIssues(toolSetIssues);
+        feedback = `Tool set compile check failed:\n${issueText}`;
+        log("error", `  tool set compile check failed: ${toolSetIssues.length} helper misuse(s) remain in generated tool files`);
+        for (const line of issueText.split("\n").slice(0, 8)) log("error", `  ${line}`);
+        activity({ kind: "tool", status: "fail", title: "Tool set compile check", text: issueText.slice(0, 900) });
       } else {
         log("accent", `> attempt ${attempt}/${MAX_ATTEMPTS}: npm install`);
         const install = await this.runCommandStep(view, "Install dependencies", "npm install", log, () => installProject(projectDir, (line) => log("dim", `  ${line}`), signal), signal);
@@ -612,8 +677,13 @@ export class BuildManager {
         const fixStarted = Date.now();
         const changed = await fixProject(provider, model, spec, projectDir, feedback, emitWrite, log, activity, signal);
         abortIfStopped();
-        activity({ kind: "attempt", status: changed > 0 ? "ok" : "fail", title: `Fix ${attempt} of ${MAX_ATTEMPTS - 1} done`, text: changed > 0 ? `The model rewrote ${changed} file(s).` : "The model did not change any file. Verification runs again as-is.", startedAt: fixStarted, durationMs: Date.now() - fixStarted });
-        if (changed === 0) log("warn", "  the model did not change any file. Running verification again as-is.");
+        if (changed === 0) {
+          emptyFix = true;
+          activity({ kind: "attempt", status: "fail", title: `Fix ${attempt} of ${MAX_ATTEMPTS - 1} done`, text: "The model did not change any file after the read and retry with the file contents and exact error, so Anvil stopped instead of running verification again.", startedAt: fixStarted, durationMs: Date.now() - fixStarted });
+          log("error", "  the model did not change any file after the retry; stopping now");
+          break;
+        }
+        activity({ kind: "attempt", status: "ok", title: `Fix ${attempt} of ${MAX_ATTEMPTS - 1} done`, text: `The model rewrote ${changed} file(s).`, startedAt: fixStarted, durationMs: Date.now() - fixStarted });
       } else {
         activity({ kind: "attempt", status: "fail", callId: attemptCallId, title: `Verification attempt ${attempt} of ${MAX_ATTEMPTS} failed`, text: "No fix attempts left.", detail: feedback.slice(0, 900), durationMs: Date.now() - attemptStarted });
       }
@@ -621,9 +691,16 @@ export class BuildManager {
 
     if (!verified) {
       const attemptsMade = view.metrics.attempts;
-      const plainMessage = plainBuildFailureMessage(projectDir, feedback, { repeated: repeatedFailure, attempts: attemptsMade });
+      const plainMessage = plainBuildFailureMessage(projectDir, feedback, { repeated: repeatedFailure, attempts: attemptsMade, emptyFix });
       const missingFile = parseMissingFile(feedback, projectDir);
-      log("error", repeatedFailure ? `verification stopped after ${attemptsMade} attempts: the same error happened again` : `verification failed after ${attemptsMade} attempts`);
+      log(
+        "error",
+        repeatedFailure
+          ? `verification stopped after ${attemptsMade} attempts: the same error happened again`
+          : emptyFix
+            ? "verification stopped: the model did not change any file after the retry"
+            : `verification failed after ${attemptsMade} attempts`,
+      );
       log("error", `  ${plainMessage}`);
       activity({
         kind: "error",
@@ -632,7 +709,9 @@ export class BuildManager {
           ? missingFile
             ? `Build stopped: the same error happened again; ${missingFile} is missing`
             : "Build stopped: the same error happened again"
-          : `Build failed after ${attemptsMade} attempts`,
+          : emptyFix
+            ? "Build stopped: the model did not change any file"
+            : `Build failed after ${attemptsMade} attempts`,
         text: plainMessage,
         detail: feedback.slice(0, 1200),
       });
