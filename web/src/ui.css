@@ -1,5 +1,15 @@
+/* v0.2.7 additions: Add a tool panel, the new-tool mark and starter recipes. */
+.add-panel{flex-basis:100%;order:2;margin-bottom:0}
+.add-panel[hidden]{display:none}
+.tools-bar>.btn{order:1}
+.add-sentence{width:100%;min-height:58px;resize:vertical;margin-bottom:8px}
+.add-actions{margin-top:8px}
+.recipes{margin-bottom:2px}
+.chip.on{color:var(--ink);border-color:rgba(110,231,200,.55);background:var(--accent-soft)}
+.m.new{background:rgba(110,231,200,.14);color:var(--accent);border:1px solid rgba(110,231,200,.32)}
+.add-panel .use-line{margin-top:10px}
 /* v0.2.6 additions: "Use this server" panel and the "Try a tool" form. */
-.tools-bar{display:flex;justify-content:flex-end;margin-bottom:10px}
+.tools-bar{display:flex;justify-content:flex-end;flex-wrap:wrap;gap:8px;margin-bottom:10px}
 .use-panel{margin-bottom:14px}
 .use-panel[hidden]{display:none}
 .use-lead{margin:0 0 10px;font-size:12px;color:var(--muted);line-height:1.5}

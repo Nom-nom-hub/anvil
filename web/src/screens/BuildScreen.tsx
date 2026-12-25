@@ -4,30 +4,8 @@ import { formatDuration } from "../api";
 import { buildStatusLine } from "../build-status";
 import { Dropdown } from "../Dropdown";
 import { Icon } from "../highlight";
+import { STARTER_RECIPES } from "../recipes";
 import { FileTree } from "../tree";
-
-const EXAMPLES: Array<{ label: string; brief: string }> = [
-  {
-    label: "GitHub issues triage",
-    brief:
-      "Connect to the GitHub REST API so an assistant can list open issues in a repository, read one issue with its comments, add labels to an issue and post a triage comment. Read-only except labels and comments. Use a fine-grained token and keep it in the OS keychain.",
-  },
-  {
-    label: "Stripe payments ops",
-    brief:
-      "Connect to the Stripe API so an assistant can list customers, read invoices and create payment links. Read-only except payment links. Use our sandbox key and keep it in the OS keychain.",
-  },
-  {
-    label: "Notion docs search",
-    brief:
-      "Connect to the Notion API so an assistant can search pages by title, read a page's properties and append a short note block to a page. Read-only except appending notes. Use an internal integration token and keep it in the OS keychain.",
-  },
-  {
-    label: "Linear project ops",
-    brief:
-      "Connect to the Linear API so an assistant can list teams, list recent issues for a team, read one issue and create a new issue with a title and description. Read-only except creating issues. Use a personal API key and keep it in the OS keychain.",
-  },
-];
 
 const LOG_CLASS: Record<NonNullable<FeedItem["level"]>, string> = { info: "", accent: "a", ok: "g", warn: "y", error: "r", dim: "d" };
 
@@ -143,11 +121,18 @@ export function BuildScreen(props: BuildScreenProps) {
               }}
               placeholder={'Connect to the Stripe API so an assistant can list customers, read invoices and create payment links. Read-only except payment links. Use your sandbox key and keep it in the OS keychain.'}
             />
-            <div className="chips-label">Examples</div>
-            <div className="chips">
-              {EXAMPLES.map((example) => (
-                <button key={example.label} className="chip" type="button" onClick={() => setBrief(example.brief)}>
-                  {example.label}
+            <div className="chips-label">Recipes</div>
+            <div className="chips recipes" id="recipeRow" role="group" aria-label="Starter recipes">
+              {STARTER_RECIPES.map((recipe) => (
+                <button
+                  key={recipe.id}
+                  id={`recipe-${recipe.id}`}
+                  className={`chip${brief === recipe.brief ? " on" : ""}`}
+                  type="button"
+                  aria-pressed={brief === recipe.brief}
+                  onClick={() => setBrief(recipe.brief)}
+                >
+                  {recipe.label}
                 </button>
               ))}
             </div>
