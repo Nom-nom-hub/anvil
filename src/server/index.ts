@@ -1,3 +1,4 @@
+import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { onShutdownRequested, startAnvilServer, stopAnvilServer } from "./lifecycle.js";
@@ -5,9 +6,28 @@ import { onShutdownRequested, startAnvilServer, stopAnvilServer } from "./lifecy
 export { onShutdownRequested, requestShutdown, startAnvilServer, stopAnvilServer, waitForHealth } from "./lifecycle.js";
 export type { StartOptions, StartedServer } from "./lifecycle.js";
 
-const invokedDirectly = process.argv[1] !== undefined && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+/**
+ * True when this file is the process entry point.
+ *
+ * The desktop shell starts the bundled server with ANVIL_SHELL=1, so it always
+ * starts the server there even if Windows reports the entry path differently
+ * (forward slashes, drive letter case, short paths). For a plain `node
+ * dist-server/server/index.js` start the paths are compared after resolving
+ * links and normalizing case and separators.
+ */
+function isEntryPoint(): boolean {
+  if (process.env.ANVIL_SHELL === "1") return true;
+  const entry = process.argv[1];
+  if (entry === undefined) return false;
+  const self = fileURLToPath(import.meta.url);
+  try {
+    return fs.realpathSync.native(entry) === fs.realpathSync.native(self);
+  } catch {
+    return path.resolve(entry) === self;
+  }
+}
 
-if (invokedDirectly) {
+if (isEntryPoint()) {
   startAnvilServer()
     .then(({ server, host, port }) => {
       console.log(`Anvil is running on http://${host === "0.0.0.0" ? "127.0.0.1" : host}:${port}`);

@@ -141,13 +141,15 @@ try {
   $logTail = "(no log file at $log)"
   try {
     if (Test-Path $log) {
-      $lines = Get-Content $log -Tail 30 -ErrorAction SilentlyContinue
+      $lines = Get-Content $log -ErrorAction SilentlyContinue
       $logTail = ($lines -join " / ") -replace "\r?\n", " / "
-      if ($logTail.Length -gt 1800) { $logTail = "..." + $logTail.Substring($logTail.Length - 1800) }
+      if ($logTail.Length -gt 3000) {
+        $logTail = $logTail.Substring(0, 1200) + " ... " + $logTail.Substring($logTail.Length - 1600)
+      }
     }
   } catch { }
   Write-Host "LAUNCH CHECK FAILED: $message"
-  if (Test-Path $log) { Write-Host "--- backend.log (last 30 lines) ---"; Get-Content $log -Tail 30 }
+  if (Test-Path $log) { Write-Host "--- backend.log ---"; Get-Content $log }
   $annotation = "$message Last log lines: $logTail" -replace "\r?\n", " / "
   Write-Host "::error title=Windows launch check::$annotation"
   exit 1
