@@ -4,6 +4,7 @@ import path from "node:path";
 import { listMcpTools, type McpToolInfo } from "../mcp.js";
 import { requireProvider } from "../model-config.js";
 import { ensureDir, serversDir } from "../paths.js";
+import { guardUntrusted } from "../untrusted.js";
 import { listProjectFiles, writeMeta, type ServerMeta, type ServerStatus } from "../projects.js";
 import type { Provider, ProviderId } from "../providers/types.js";
 import { designSpec, fixProject, writeToolFiles, type ActivityDraft, type ActivityFn, type ActivityKind, type EmitWrite, type LogLevel, type LogFn } from "./agent.js";
@@ -46,6 +47,7 @@ export interface ActivityEntry {
   detail?: string;
   callId?: string;
   durationMs?: number;
+  untrusted?: boolean;
 }
 
 export interface BuildMetrics {
@@ -226,6 +228,7 @@ export class BuildManager {
       existing.text = draft.text ?? "";
       existing.detail = draft.detail;
       existing.durationMs = draft.durationMs;
+      if (draft.untrusted !== undefined) existing.untrusted = draft.untrusted;
       this.emit(view, { type: "activity", entry: { ...existing } }, existing.seq);
       return;
     }
@@ -241,6 +244,7 @@ export class BuildManager {
       ...(draft.detail !== undefined ? { detail: draft.detail } : {}),
       ...(draft.callId !== undefined ? { callId: draft.callId } : {}),
       ...(draft.durationMs !== undefined ? { durationMs: draft.durationMs } : {}),
+      ...(draft.untrusted ? { untrusted: true } : {}),
     };
     view.activity.push(entry);
     this.emit(view, { type: "activity", entry: { ...entry } }, seq);
@@ -265,7 +269,8 @@ export class BuildManager {
       .slice(-6)
       .join("\n");
     const detail = `exit ${result.code}${result.timedOut ? " (stopped by timeout)" : ""}${tail ? `\n${tail}` : ""}`;
-    this.addActivity(view, { kind: "command", status: ok ? "ok" : "fail", title, text: command, detail, durationMs: Date.now() - started });
+    const guarded = guardUntrusted(result.output, `${title} output`);
+    this.addActivity(view, { kind: "command", status: ok ? "ok" : "fail", title, text: command, detail, durationMs: Date.now() - started, ...(guarded.untrusted ? { untrusted: true } : {}) });
     if (result.timedOut) log("error", `  ${command} was stopped after ${Math.round((Date.now() - started) / 1000)}s without finishing`);
     return result;
   }
