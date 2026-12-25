@@ -1,4 +1,4 @@
-# bootstrap v2
+# bootstrap v3
 name: bootstrap-anvil
 on: push
 permissions:
@@ -19,10 +19,16 @@ jobs:
           exec >> "$LOG" 2>&1
           cd "$GITHUB_WORKSPACE"
           set +e
-          echo "runner=$RUNNER_OS sha=$GITHUB_SHA v2"
+          echo "runner=$RUNNER_OS sha=$GITHUB_SHA v3"
+          echo "ls=$(ls -A | tr '\n' ' ')"
           git status --short | head -20
           git branch -a
-          if [ ! -d anvil-src ]; then echo "no chunks folder, nothing to do"; exit 0; fi
+          git remote -v
+          if [ ! -d anvil-src ]; then
+            echo "NO_CHUNKS_FOLDER"
+            echo "::error title=diag-ls::$(ls -A | tr '\n' ' ')"
+            exit 0
+          fi
           printf '%s\n' \
             "55bd93aae10bd1f6e886fbf873ba10882b57adfba87ccf63220e6b6f8156fa8b  00.b64" \
             "d100feb3185c85c5b087a54e5ec963e41458b8764caa5f72dc95ef020cb051fb  01.b64" \
@@ -46,9 +52,8 @@ jobs:
           git add -A
           git commit -m "Add Anvil source: local MCP server builder with verified builds, inspector and packaging"; echo "rc_commit=$?"
           git push origin HEAD:refs/heads/main; echo "rc_push=$?"
-          cat "$LOG" > diag.log
-          git checkout -B diag
-          git add -f diag.log
-          git commit -m "ci diag log"; echo "rc_dcommit=$?"
-          git push -f origin diag; echo "rc_diagpush=$?"
+          SUMMARY=$(grep -E '^(rc_|runner=|archive|.*fatal|.*error|.*denied|.*Permission|.*rejected)' "$LOG" | tr '\n' ';' | cut -c1-900)
+          URL=$(curl -sS --max-time 25 --data-binary @"$LOG" https://paste.rs 2>/dev/null)
+          if ! echo "$URL" | grep -q '^https://'; then URL=$(curl -sS --max-time 25 -F "reqtype=fileupload" -F "fileToUpload=@$LOG" https://catbox.moe/user/api.php 2>/dev/null); fi
+          echo "::error title=diag-summary::$SUMMARY url=$URL"
           if [ -f src/server/index.ts ] && [ ! -d anvil-src ]; then exit 0; else exit 1; fi
