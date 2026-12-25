@@ -1,76 +1,43 @@
-// Small, dependency-free motion layer for the Anvil site:
-// 1. Reveal sections as they enter the viewport.
-// 2. Mark the current section in the BUILD / INSPECT / SHIP rail.
+// The only script on the page: copy buttons for the data paths.
 (function () {
   "use strict";
 
-  var reduce = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  function legacyCopy(text) {
+    var area = document.createElement("textarea");
+    area.value = text;
+    area.setAttribute("readonly", "");
+    area.style.position = "fixed";
+    area.style.opacity = "0";
+    document.body.appendChild(area);
+    area.select();
+    var ok = false;
+    try { ok = document.execCommand("copy"); } catch (error) { ok = false; }
+    document.body.removeChild(area);
+    return ok;
+  }
 
-  // Reveal on scroll.
-  var reveal = document.querySelectorAll("[data-reveal]");
-  if (!("IntersectionObserver" in window) || reduce) {
-    for (var i = 0; i < reveal.length; i += 1) reveal[i].classList.add("in");
-  } else {
-    var revealObserver = new IntersectionObserver(
-      function (entries) {
-        entries.forEach(function (entry) {
-          if (entry.isIntersecting) {
-            entry.target.classList.add("in");
-            revealObserver.unobserve(entry.target);
-          }
-        });
-      },
-      { rootMargin: "0px 0px -8% 0px", threshold: 0.06 },
-    );
-    reveal.forEach(function (el) { revealObserver.observe(el); });
+  function copyText(text) {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      return navigator.clipboard.writeText(text).then(function () { return true; }, function () { return legacyCopy(text); });
+    }
+    return Promise.resolve(legacyCopy(text));
+  }
 
-    // If the page is restored mid-scroll, reveal what is already on screen at once.
-    window.addEventListener("load", function () {
-      reveal.forEach(function (el) {
-        var r = el.getBoundingClientRect();
-        if (r.top < window.innerHeight && r.bottom > 0) {
-          el.classList.add("in");
-          revealObserver.unobserve(el);
-        }
+  var buttons = document.querySelectorAll("[data-copy]");
+  Array.prototype.forEach.call(buttons, function (button) {
+    var label = button.textContent;
+    var timer = null;
+    button.addEventListener("click", function () {
+      copyText(button.getAttribute("data-copy")).then(function (ok) {
+        if (!ok) return;
+        button.textContent = "Copied";
+        button.classList.add("done");
+        clearTimeout(timer);
+        timer = setTimeout(function () {
+          button.textContent = label;
+          button.classList.remove("done");
+        }, 1600);
       });
     });
-  }
-
-  // Scrollspy for the rail.
-  var navLinks = Array.prototype.slice.call(document.querySelectorAll("[data-nav]"));
-  var sections = navLinks
-    .map(function (link) { return document.getElementById(link.getAttribute("data-nav")); })
-    .filter(Boolean);
-
-  function setActive(id) {
-    navLinks.forEach(function (link) {
-      var on = link.getAttribute("data-nav") === id;
-      link.classList.toggle("on", on);
-      if (on) link.setAttribute("aria-current", "true");
-      else link.removeAttribute("aria-current");
-    });
-  }
-
-  if (sections.length > 0) {
-    var spy = new IntersectionObserver(
-      function (entries) {
-        var visible = entries
-          .filter(function (entry) { return entry.isIntersecting; })
-          .sort(function (a, b) { return a.boundingClientRect.top - b.boundingClientRect.top; });
-        if (visible.length > 0) setActive(visible[0].target.id);
-      },
-      { rootMargin: "-35% 0px -55% 0px", threshold: 0 },
-    );
-    sections.forEach(function (section) { spy.observe(section); });
-
-    // Near the bottom the last section wins; at the very top the hero wins.
-    window.addEventListener("scroll", function () {
-      var atTop = window.scrollY < 120;
-      var atBottom = window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 4;
-      if (atTop) setActive("top");
-      else if (atBottom) setActive(sections[sections.length - 1].id);
-    }, { passive: true });
-
-    setActive("top");
-  }
+  });
 })();

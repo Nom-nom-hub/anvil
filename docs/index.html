@@ -4,528 +4,374 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Anvil — build MCP servers from a plain-words brief</title>
-  <meta name="description" content="Anvil is a Windows desktop app that builds MCP servers from a plain-words brief. Your model writes the server, Anvil runs and checks it, and it gets up to 3 fix attempts.">
+  <meta name="description" content="Anvil is a Windows desktop app that builds MCP servers from a plain-words brief. Your model writes the server, Anvil runs and checks it, and a failed check goes back for up to 3 fix attempts.">
   <meta name="color-scheme" content="dark">
   <meta name="theme-color" content="#08090a">
   <link rel="icon" href="/anvil/assets/favicon.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/anvil/assets/site.css">
-  <script>document.documentElement.className = "js";</script>
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
 
-<div class="shell">
-  <aside class="rail" aria-label="Anvil">
-    <a class="brand" href="#top">
-      <span class="brand-name">Anvil</span>
-      <span class="brand-ver">Latest release</span>
-    </a>
-    <nav class="nav" aria-label="Sections">
-      <div class="nav-h">BUILD</div>
-      <a class="nav-btn" href="#top" data-nav="top">
-        <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h16M4 6h16M4 18h10"/></svg>
-        Overview
-      </a>
-      <a class="nav-btn" href="#how" data-nav="how">
-        <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12l5 5 9-10"/></svg>
-        How it works
-      </a>
-      <div class="nav-h">INSPECT</div>
-      <a class="nav-btn" href="#feed" data-nav="feed">
-        <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h10M4 18h13"/><circle cx="19" cy="12" r="1.6"/><circle cx="20" cy="18" r="1.6"/></svg>
-        Live activity feed
-      </a>
-      <div class="nav-h">SHIP</div>
-      <a class="nav-btn" href="#models" data-nav="models">
-        <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3v5M15 3v5M7 8h10v4a5 5 0 01-10 0zM12 17v4"/></svg>
-        Model providers
-      </a>
-      <a class="nav-btn" href="#download" data-nav="download">
-        <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v12M7 11l5 5 5-5M5 20h14"/></svg>
-        Download
-      </a>
+<header class="hdr">
+  <div class="wrap hdr-row">
+    <a class="brand" href="#top">Anvil</a>
+    <nav class="hdr-nav" aria-label="Sections">
+      <a href="#how">How it works</a>
+      <a href="#feed">Activity feed</a>
+      <a href="#models">Models</a>
+      <a href="#download">Download</a>
     </nav>
-    <div class="rail-foot">
-      <div class="rail-status">
-        <span class="dot" aria-hidden="true"></span>
-        <div>
-          <b>Windows 10 / 11</b>
-          <span>x64 desktop app &middot; MIT license</span>
-        </div>
-      </div>
+    <div class="hdr-end">
+      <a class="hdr-gh" href="https://github.com/Nom-nom-hub/anvil" target="_blank" rel="noopener">GitHub</a>
+      <a class="btn btn-light btn-sm" href="https://github.com/Nom-nom-hub/anvil/releases/latest/download/Anvil-Setup.exe">Download</a>
     </div>
-  </aside>
+  </div>
+</header>
 
-  <main id="main">
-    <div class="topbar">
-      <span class="tb-title"><b>Anvil</b> <span class="tb-sep">/</span> MCP server builder</span>
-      <span class="pill ok tb-pill"><i aria-hidden="true"></i>Latest release</span>
-      <span class="sp"></span>
-      <a class="btn ghost sm tb-gh" href="https://github.com/Nom-nom-hub/anvil" target="_blank" rel="noopener">GitHub
-        <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 17L17 7M9 7h8v8"/></svg>
-      </a>
-      <a class="btn pri sm" href="https://github.com/Nom-nom-hub/anvil/releases/latest/download/Anvil-Setup.exe">
-        <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v12M7 11l5 5 5-5M5 20h14"/></svg>
-        Download
-      </a>
-    </div>
+<main id="main">
+  <!-- ============================== HERO ============================== -->
+  <section class="hero" id="top">
+    <div class="wrap">
+      <h1>Write the brief.<br>Get a tested MCP server.</h1>
 
-    <!-- ============================== HERO ============================== -->
-    <section class="sec hero" id="top">
-      <div class="sec-inner">
+      <div class="hero-row">
         <div class="hero-copy">
-          <p class="eyebrow">Windows desktop app &middot; MCP server builder</p>
-          <h1>Plain words in.<br><span class="acc">Tested</span> MCP server out.</h1>
-          <p class="lede">Anvil builds MCP servers from a plain-words brief. You describe the server you want, your model writes it, and Anvil runs and checks it &mdash; with up to 3 fix attempts when something fails.</p>
-          <div class="actions">
-            <a class="btn pri lg" href="https://github.com/Nom-nom-hub/anvil/releases/latest/download/Anvil-Setup.exe">
-              <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v12M7 11l5 5 5-5M5 20h14"/></svg>
-              Download for Windows
-            </a>
-            <a class="btn sec lg" href="https://github.com/Nom-nom-hub/anvil" target="_blank" rel="noopener">
-              <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 19c-4 1.5-4-2.5-6-3m12 6v-3.5c0-1 .1-1.4-.5-2 2.8-.3 5.5-1.4 5.5-6a4.6 4.6 0 00-1.3-3.2 4.2 4.2 0 00-.1-3.2s-1.1-.3-3.5 1.3a12.3 12.3 0 00-6.2 0C6.5 2.8 5.4 3.1 5.4 3.1a4.2 4.2 0 00-.1 3.2A4.6 4.6 0 004 9.5c0 4.6 2.7 5.7 5.5 6-.6.6-.6 1.2-.5 2V22"/></svg>
-              Source on GitHub
-            </a>
+          <p class="lede">Anvil is a Windows desktop app that builds MCP servers from plain words. You describe the server you want. Your model writes the TypeScript, and Anvil installs it, compiles it, runs its tests, reviews its security and checks it over MCP. When a check fails, the real error goes back to the model for up to three attempts.</p>
+          <div class="hero-act">
+            <a class="btn btn-light btn-lg" href="https://github.com/Nom-nom-hub/anvil/releases/latest/download/Anvil-Setup.exe">Download Anvil-Setup.exe</a>
+            <a class="btn btn-line btn-lg" href="https://github.com/Nom-nom-hub/anvil" target="_blank" rel="noopener">Source on GitHub</a>
           </div>
-          <p class="fineprint">Anvil-Setup.exe &middot; latest release on GitHub &middot; Windows 10 / 11 x64</p>
+          <p class="small">Windows 10 and 11, 64-bit. The installer comes from the latest GitHub release.</p>
         </div>
 
-        <figure class="hero-shot" data-reveal>
-          <div class="frame">
-            <img src="/anvil/assets/shots/build-1.webp" width="1100" height="160" alt="The Anvil desktop app on the New server screen. The left sidebar lists BUILD, INSPECT and SHIP sections, the brief box holds a Stripe payments ops example, and the model row shows Ollama local connected with qwen3:8b." decoding="async" fetchpriority="high">
-            <img src="/anvil/assets/shots/build-2.webp" width="1100" height="160" alt="" decoding="async">
-            <img src="/anvil/assets/shots/build-3.webp" width="1100" height="160" alt="" decoding="async">
-            <img src="/anvil/assets/shots/build-4.webp" width="1100" height="199" alt="" decoding="async">
-          </div>
-          <figcaption><span class="cap-dot" aria-hidden="true"></span> The Anvil window: New server, Ollama local connected.</figcaption>
-        </figure>
-      </div>
-    </section>
-
-    <!-- ============================== HOW IT WORKS ============================== -->
-    <section class="sec" id="how">
-      <div class="sec-inner">
-        <header class="sec-head" data-reveal>
-          <div class="sec-meta">
-            <span class="sec-idx">01</span>
-            <span class="sec-kick">BUILD</span>
+        <dl class="facts">
+          <div>
+            <dt>Attempts</dt>
+            <dd>Up to 3 per build</dd>
           </div>
           <div>
-            <h2>From a brief to a checked server.</h2>
-            <p class="sec-lede">Brief in, model writes, app checks and fixes, server ready. Each step is driven by real build events, not a progress bar on a timer.</p>
+            <dt>Server folder</dt>
+            <dd><code>%USERPROFILE%\<wbr>Anvil\<wbr>servers\<wbr>&lt;slug&gt;</code></dd>
           </div>
-        </header>
-
-        <div class="cols">
-          <div class="card" data-reveal>
-            <div class="card-h">
-              <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l8 3v6c0 5-4 8-8 9-4-1-8-4-8-9V6z"/><path d="M9 12l2 2 4-4"/></svg>
-              Build pipeline
-              <span class="sub">brief in &rarr; server ready</span>
-            </div>
-            <div class="card-b flush">
-              <div class="pipe">
-                <div class="pipe-item done">
-                  <span class="pipe-mark" aria-hidden="true">&#10003;</span>
-                  <div>
-                    <div class="pipe-t">Brief in</div>
-                    <p class="pipe-d">Describe the server in plain words: what it connects to, which tools it needs, how it authenticates. Any length &mdash; the 8000-character cap is gone.</p>
-                  </div>
-                  <span class="pipe-tag">any length</span>
-                </div>
-                <div class="pipe-item run">
-                  <span class="pipe-mark" aria-hidden="true">1</span>
-                  <div>
-                    <div class="pipe-t">Model writes the server</div>
-                    <p class="pipe-d">Anvil writes a spec, then the model writes a TypeScript project on your machine: one focused tool per file, strict zod schemas, typed errors, timeouts, retries with backoff and rate-limit handling.</p>
-                  </div>
-                  <span class="pipe-tag">on your PC</span>
-                </div>
-                <div class="pipe-item">
-                  <span class="pipe-mark" aria-hidden="true">2</span>
-                  <div>
-                    <div class="pipe-t">App checks it for real</div>
-                    <p class="pipe-d">Anvil installs the project, compiles it, runs its real test suite, reviews security and inspects the server over MCP. Pass and fail counts are real.</p>
-                  </div>
-                  <span class="pipe-tag">install &middot; build &middot; tests</span>
-                </div>
-                <div class="pipe-item loop">
-                  <span class="pipe-mark" aria-hidden="true">&#8635;</span>
-                  <div>
-                    <div class="pipe-t">Fixes, up to 3 attempts</div>
-                    <p class="pipe-d">If the build or a test fails, the real error goes back to the model and it tries again. Up to 3 attempts in total, with every attempt shown in the live feed.</p>
-                  </div>
-                  <span class="pipe-tag acc">max 3 attempts</span>
-                </div>
-                <div class="pipe-item done">
-                  <span class="pipe-mark" aria-hidden="true">&#10003;</span>
-                  <div>
-                    <div class="pipe-t">Server ready</div>
-                    <p class="pipe-d">The project is saved under <code class="inline">%USERPROFILE%\Anvil\servers\&lt;slug&gt;</code>. Open it in Tools, Inspector &amp; tests and Package to connect a client.</p>
-                  </div>
-                  <span class="pipe-tag">saved locally</span>
-                </div>
-              </div>
-            </div>
+          <div>
+            <dt>API keys</dt>
+            <dd>Windows Credential Manager</dd>
           </div>
+        </dl>
+      </div>
 
-          <div class="stack">
-            <div class="card" data-reveal>
-              <div class="card-h">
-                <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12l5 5 9-10"/></svg>
-                What &ldquo;production&rdquo; adds
-              </div>
-              <div class="card-b">
-                <ul class="checks">
-                  <li><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12l5 5 9-10"/></svg><span>Strict JSON schemas on every input and output.</span></li>
-                  <li><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12l5 5 9-10"/></svg><span>Tool annotations: read-only, destructive and idempotent hints.</span></li>
-                  <li><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12l5 5 9-10"/></svg><span>Typed errors, retries with backoff, and rate-limit handling.</span></li>
-                  <li><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12l5 5 9-10"/></svg><span>Secrets in the OS keychain, never in prompts or logs.</span></li>
-                  <li><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12l5 5 9-10"/></svg><span>Injection and SSRF tests, secret redaction in every result.</span></li>
-                  <li><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12l5 5 9-10"/></svg><span>Official MCP SDK with stdio and streamable HTTP transports.</span></li>
-                </ul>
-              </div>
-            </div>
+      <figure class="plate hero-plate">
+        <div class="shot">
+          <img src="/anvil/assets/shots/build-1.webp" width="1100" height="160" alt="The Anvil desktop app on the New server screen. The sidebar lists New server, Servers, Tools, Inspector &amp; tests, Package and Model API. The brief box holds a Stripe payments ops example, the model row shows Ollama local connected with qwen3:8b, and the production preset is selected." decoding="async" fetchpriority="high">
+          <img src="/anvil/assets/shots/build-2.webp" width="1100" height="160" alt="" decoding="async">
+          <img src="/anvil/assets/shots/build-3.webp" width="1100" height="160" alt="" decoding="async">
+          <img src="/anvil/assets/shots/build-4.webp" width="1100" height="199" alt="" decoding="async">
+        </div>
+        <figcaption>The New server screen: a brief for a Stripe assistant, Ollama local connected, and the production preset ready to build.</figcaption>
+      </figure>
+    </div>
+  </section>
 
-            <div class="card" data-reveal>
-              <div class="card-h">
-                <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5l11 7-11 7z"/></svg>
-                Run the generated server yourself
-              </div>
-              <div class="card-b">
-                <pre class="code"><span class="c">cd %USERPROFILE%\Anvil\servers\&lt;slug&gt;</span>
-npm install
+  <!-- ============================== HOW IT WORKS ============================== -->
+  <section class="band" id="how">
+    <div class="wrap">
+      <header class="sec-head">
+        <h2>What Anvil does with your brief</h2>
+        <p>Every step runs on your PC and reports what actually happened. Nothing here is a progress bar on a timer.</p>
+      </header>
+
+      <ol class="ledger">
+        <li>
+          <span class="n" aria-hidden="true">1</span>
+          <span class="name">You write the brief</span>
+          <p>Say what the server connects to, which tools it needs and how it authenticates, in plain words. Any length: the 8000-character cap is gone.</p>
+          <span class="out">The brief</span>
+        </li>
+        <li>
+          <span class="n" aria-hidden="true">2</span>
+          <span class="name">Your model writes the server</span>
+          <p>Anvil writes a spec first. Then the model writes a TypeScript project: one focused tool per file, strict zod schemas, typed errors, timeouts, retries with backoff and rate-limit handling.</p>
+          <span class="out">A TypeScript project</span>
+        </li>
+        <li>
+          <span class="n" aria-hidden="true">3</span>
+          <span class="name">Anvil runs real checks</span>
+          <p>It installs the project, compiles it, runs its real test suite, reviews security and inspects the server over MCP. Pass and fail counts come from those runs, not from a model's opinion.</p>
+          <span class="out">Real pass and fail counts</span>
+        </li>
+        <li class="loop">
+          <span class="n" aria-hidden="true">4</span>
+          <span class="name">A failure goes back to the model</span>
+          <p>If the build or a test fails, the real error is sent back and the model tries again. That happens up to 3 attempts in total, and every attempt is kept in the live feed.</p>
+          <span class="out">An attempt log</span>
+        </li>
+        <li>
+          <span class="n" aria-hidden="true">5</span>
+          <span class="name">You get the server folder</span>
+          <p>The finished project is saved to <code>%USERPROFILE%\Anvil\servers\&lt;slug&gt;</code>. Open it under Servers, then Tools, Inspector &amp; tests and Package to connect a client.</p>
+          <span class="out">The server folder</span>
+        </li>
+      </ol>
+
+      <div class="how-more">
+        <div>
+          <h3>What the production preset adds</h3>
+          <ul class="checks">
+            <li><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12l5 5 9-10"/></svg><span>Strict JSON schemas on every input and output.</span></li>
+            <li><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12l5 5 9-10"/></svg><span>Tool annotations: read-only, destructive and idempotent hints.</span></li>
+            <li><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12l5 5 9-10"/></svg><span>Typed errors, retries with backoff and rate-limit handling.</span></li>
+            <li><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12l5 5 9-10"/></svg><span>Secrets held in the OS keychain, never in prompts or logs.</span></li>
+            <li><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12l5 5 9-10"/></svg><span>Injection and SSRF tests, and secret redaction in every result.</span></li>
+            <li><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12l5 5 9-10"/></svg><span>The official MCP SDK, with stdio and streamable HTTP transports.</span></li>
+          </ul>
+        </div>
+        <div>
+          <h3>Run the generated server yourself</h3>
+          <div class="console">
+            <div class="console-bar"><span class="path">%USERPROFILE%\Anvil\servers\&lt;slug&gt;</span></div>
+            <pre class="code">npm install
 npm test
 npm run build
 node dist/server.js          <span class="c"># stdio</span>
 npm run start:http           <span class="c"># http://127.0.0.1:8787/mcp</span></pre>
-              </div>
-            </div>
           </div>
         </div>
       </div>
-    </section>
+    </div>
+  </section>
 
-    <!-- ============================== LIVE FEED ============================== -->
-    <section class="sec sec-feed" id="feed">
-      <div class="sec-inner">
-        <header class="sec-head" data-reveal>
-          <div class="sec-meta">
-            <span class="sec-idx">02</span>
-            <span class="sec-kick">INSPECT</span>
-          </div>
-          <div>
-            <h2>A live feed, not a spinner.</h2>
-            <p class="sec-lede">New in the latest release. The build log reads like a coding agent at work. While a build runs, Anvil streams what the model is doing, what it wrote, and what the checks returned.</p>
-          </div>
-        </header>
+  <!-- ============================== LIVE FEED ============================== -->
+  <section class="band band-alt" id="feed">
+    <div class="wrap">
+      <header class="sec-head">
+        <h2>Watch the whole build, line by line</h2>
+        <p>The live feed arrived in the latest release. While a build runs, Anvil streams what the model is doing, what it wrote and what each check returned. It reads like a coding agent at work, because that is what is running.</p>
+      </header>
 
-        <figure class="feed-shot" data-reveal>
-          <div class="frame">
-            <img src="/anvil/assets/shots/feed-1.webp" width="1100" height="128" alt="The Anvil build screen mid-run. The build pipeline shows Spec and tool design done and the model writing the implementation. The live feed lists a model reply, tool calls, file writes and commands with timestamps. The metrics row shows the current tools, tests, security findings and build attempt." loading="lazy" decoding="async">
-            <img src="/anvil/assets/shots/feed-2.webp" width="1100" height="128" alt="" loading="lazy" decoding="async">
-            <img src="/anvil/assets/shots/feed-3.webp" width="1100" height="128" alt="" loading="lazy" decoding="async">
-            <img src="/anvil/assets/shots/feed-4.webp" width="1100" height="128" alt="" loading="lazy" decoding="async">
-            <img src="/anvil/assets/shots/feed-5.webp" width="1100" height="167" alt="" loading="lazy" decoding="async">
-          </div>
-          <figcaption><span class="cap-dot live" aria-hidden="true"></span> Mid-build: the model writes tools, Anvil runs the commands, every entry is timestamped.</figcaption>
-        </figure>
+      <figure class="plate feed-plate">
+        <div class="shot">
+          <img src="/anvil/assets/shots/feed-1.webp" width="1100" height="128" alt="The Anvil build screen mid-run. The pipeline shows Spec and tool design done and the model writing the implementation. The live feed lists a model reply, tool calls, file writes and commands with timestamps. The metrics row shows the current tools, tests, security findings and build attempt." loading="lazy" decoding="async">
+          <img src="/anvil/assets/shots/feed-2.webp" width="1100" height="128" alt="" loading="lazy" decoding="async">
+          <img src="/anvil/assets/shots/feed-3.webp" width="1100" height="128" alt="" loading="lazy" decoding="async">
+          <img src="/anvil/assets/shots/feed-4.webp" width="1100" height="128" alt="" loading="lazy" decoding="async">
+          <img src="/anvil/assets/shots/feed-5.webp" width="1100" height="167" alt="" loading="lazy" decoding="async">
+        </div>
+        <figcaption>Mid-build: the model writes tools, Anvil runs the commands, and every entry is timestamped.</figcaption>
+      </figure>
 
-        <div class="cols feed-notes">
-          <div class="card" data-reveal>
-            <div class="card-h">
-              <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h10M4 18h13"/></svg>
-              What streams in
-            </div>
-            <div class="card-b">
-              <ul class="checks">
-                <li><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12l5 5 9-10"/></svg><span>When the model is waiting, thinking, or writing the reply.</span></li>
-                <li><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12l5 5 9-10"/></svg><span>The model&rsquo;s reasoning and text, streamed as it arrives.</span></li>
-                <li><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12l5 5 9-10"/></svg><span>Every tool call, every file write with its path.</span></li>
-                <li><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12l5 5 9-10"/></svg><span>Every command with its exit code and output, and the time each entry took.</span></li>
-                <li><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12l5 5 9-10"/></svg><span>Every attempt when a build fails, so you can see what changed between tries.</span></li>
-              </ul>
-            </div>
-          </div>
-
-          <div class="card" data-reveal>
-            <div class="card-h">
-              <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M12 5v14"/></svg>
-              Feed entries
-              <span class="sub">each line is tagged</span>
-            </div>
-            <div class="card-b">
-              <ul class="legend">
-                <li><span class="tg step">STEP</span> pipeline phase</li>
-                <li><span class="tg model">MODEL</span> thinking, text, waiting</li>
-                <li><span class="tg write">WRITE</span> file path</li>
-                <li><span class="tg tool">TOOL</span> tool call</li>
-                <li><span class="tg cmd">CMD</span> command and result</li>
-                <li><span class="tg try">TRY</span> build attempt</li>
-                <li><span class="tg out">OUT</span> output</li>
-                <li><span class="tg done">DONE</span> info</li>
-                <li><span class="tg fail">FAIL</span> error</li>
-              </ul>
-              <p class="legend-note">Slow local models get generous time: a call is only stopped when it sends nothing at all for a long time, so long thinking is not cut off.</p>
-            </div>
-          </div>
+      <div class="feed-info">
+        <div>
+          <h3>What streams in</h3>
+          <ul class="checks">
+            <li><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12l5 5 9-10"/></svg><span>When the model is waiting, thinking or writing its reply.</span></li>
+            <li><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12l5 5 9-10"/></svg><span>The model's reasoning and text, as it arrives.</span></li>
+            <li><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12l5 5 9-10"/></svg><span>Every tool call, and every file write with its path.</span></li>
+            <li><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12l5 5 9-10"/></svg><span>Every command with its exit code and output, and how long each entry took.</span></li>
+            <li><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12l5 5 9-10"/></svg><span>Every attempt when a build fails, so you can see what changed between tries.</span></li>
+          </ul>
+        </div>
+        <div>
+          <h3>How to read an entry</h3>
+          <dl class="tags">
+            <div><dt><span class="tag step">STEP</span></dt><dd>pipeline phase</dd></div>
+            <div><dt><span class="tag model">MODEL</span></dt><dd>thinking, text, waiting</dd></div>
+            <div><dt><span class="tag write">WRITE</span></dt><dd>file path</dd></div>
+            <div><dt><span class="tag tool">TOOL</span></dt><dd>tool call</dd></div>
+            <div><dt><span class="tag cmd">CMD</span></dt><dd>command and result</dd></div>
+            <div><dt><span class="tag try">TRY</span></dt><dd>build attempt</dd></div>
+            <div><dt><span class="tag out">OUT</span></dt><dd>command output</dd></div>
+            <div><dt><span class="tag done">DONE</span></dt><dd>info</dd></div>
+            <div><dt><span class="tag fail">FAIL</span></dt><dd>error</dd></div>
+          </dl>
+          <p class="small">Slow local models get generous time. A call is only stopped when it sends nothing at all for a long time, so a long think is not cut off.</p>
         </div>
       </div>
-    </section>
+    </div>
+  </section>
 
-    <!-- ============================== MODELS ============================== -->
-    <section class="sec" id="models">
-      <div class="sec-inner">
-        <header class="sec-head" data-reveal>
-          <div class="sec-meta">
-            <span class="sec-idx">03</span>
-            <span class="sec-kick">MODEL API</span>
-          </div>
-          <div>
-            <h2>Works with your models.</h2>
-            <p class="sec-lede">Ollama local first: no key, no account. Ollama Cloud next. Anthropic, OpenAI and OpenRouter sit behind the same provider interface.</p>
-          </div>
-        </header>
+  <!-- ============================== MODELS ============================== -->
+  <section class="band" id="models">
+    <div class="wrap">
+      <header class="sec-head">
+        <h2>Use the model you already run</h2>
+        <p>Ollama local comes first: no key, no account. Ollama Cloud, Anthropic, OpenAI and OpenRouter sit behind the same provider interface, and you pick one per build.</p>
+      </header>
 
-        <div class="card" data-reveal>
-          <div class="card-h">
-            <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="8" cy="15" r="4"/><path d="M11 12l8-8 2 2-2 2 2 2-3 3-2-2-2 2"/></svg>
-            Providers
-            <span class="sub">pick one per build &middot; one provider interface</span>
-          </div>
-          <div class="card-b">
-            <div class="prov-grid">
-              <div class="prov-tile on">
-                <div class="prov-top">
-                  <span class="prov-logo" aria-hidden="true">O</span>
-                  <span class="pill ok"><i aria-hidden="true"></i>No key</span>
-                </div>
-                <div class="prov-name">Ollama local</div>
-                <div class="prov-short">Local, free</div>
-                <div class="prov-url">http://127.0.0.1:11434</div>
-                <p class="prov-desc">Models installed on this PC, listed from <code class="inline">/api/tags</code>. No key needed.</p>
-                <span class="sw on" aria-hidden="true"></span>
-              </div>
-              <div class="prov-tile">
-                <div class="prov-top">
-                  <span class="prov-logo" aria-hidden="true">O</span>
-                  <span class="pill">API key</span>
-                </div>
-                <div class="prov-name">Ollama Cloud</div>
-                <div class="prov-short">Hosted Ollama models</div>
-                <div class="prov-url">https://ollama.com/<wbr>v1</div>
-                <p class="prov-desc">Anvil lists models from ollama.com, or you can type one.</p>
-                <span class="sw on" aria-hidden="true"></span>
-              </div>
-              <div class="prov-tile">
-                <div class="prov-top">
-                  <span class="prov-logo" aria-hidden="true">A</span>
-                  <span class="pill">API key</span>
-                </div>
-                <div class="prov-name">Anthropic</div>
-                <div class="prov-short">Claude models</div>
-                <div class="prov-url">https://api.<wbr>anthropic.com</div>
-                <p class="prov-desc">Claude models through the Messages API.</p>
-                <span class="sw on" aria-hidden="true"></span>
-              </div>
-              <div class="prov-tile">
-                <div class="prov-top">
-                  <span class="prov-logo" aria-hidden="true">O</span>
-                  <span class="pill">API key</span>
-                </div>
-                <div class="prov-name">OpenAI</div>
-                <div class="prov-short">GPT models</div>
-                <div class="prov-url">https://api.openai.com/<wbr>v1</div>
-                <p class="prov-desc">OpenAI chat completions with tool calling.</p>
-                <span class="sw on" aria-hidden="true"></span>
-              </div>
-              <div class="prov-tile">
-                <div class="prov-top">
-                  <span class="prov-logo" aria-hidden="true">R</span>
-                  <span class="pill">API key</span>
-                </div>
-                <div class="prov-name">OpenRouter</div>
-                <div class="prov-short">Many models</div>
-                <div class="prov-url">https://openrouter.ai/<wbr>api/v1</div>
-                <p class="prov-desc">One key for many hosted models.</p>
-                <span class="sw on" aria-hidden="true"></span>
-              </div>
-            </div>
-          </div>
+      <div class="prov">
+        <div class="prov-row first">
+          <div class="prov-name">Ollama local <span class="chip ok">No key</span></div>
+          <p>Models installed on this PC, listed from <code>/api/tags</code>. Start Ollama, press Test connection, and build without a key.</p>
+          <code class="prov-url">http://127.0.0.1:11434</code>
         </div>
-
-        <div class="note note-models" data-reveal>
-          <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l8 3v6c0 5-4 8-8 9-4-1-8-4-8-9V6z"/><path d="M9 12l2 2 4-4"/></svg>
-          <div>
-            <b>Test connection</b> makes one real minimal call. Keys go to the Windows Credential Manager (fallback: <code class="inline">secrets.json</code> with owner-only permissions). They are never written to <code class="inline">config.json</code>, logged, or put into generated projects. The key is sent only to the provider you pick. Anvil has no account and no cloud of its own.
-          </div>
+        <div class="prov-row">
+          <div class="prov-name">Ollama Cloud <span class="chip">API key</span></div>
+          <p>Hosted Ollama models. Anvil lists the models from ollama.com, or you can type one.</p>
+          <code class="prov-url">https://ollama.com/v1</code>
+        </div>
+        <div class="prov-row">
+          <div class="prov-name">Anthropic <span class="chip">API key</span></div>
+          <p>Claude models through the Messages API.</p>
+          <code class="prov-url">https://api.anthropic.com</code>
+        </div>
+        <div class="prov-row">
+          <div class="prov-name">OpenAI <span class="chip">API key</span></div>
+          <p>OpenAI chat completions with tool calling.</p>
+          <code class="prov-url">https://api.openai.com/v1</code>
+        </div>
+        <div class="prov-row">
+          <div class="prov-name">OpenRouter <span class="chip">API key</span></div>
+          <p>One key for many hosted models.</p>
+          <code class="prov-url">https://openrouter.ai/api/v1</code>
         </div>
       </div>
-    </section>
 
-    <!-- ============================== DOWNLOAD ============================== -->
-    <section class="sec sec-dl" id="download">
-      <div class="sec-inner">
-        <header class="sec-head" data-reveal>
-          <div class="sec-meta">
-            <span class="sec-idx">04</span>
-            <span class="sec-kick">DOWNLOAD</span>
-          </div>
-          <div>
-            <h2>Get Anvil on Windows.</h2>
-            <p class="sec-lede">One click from the latest GitHub release. <code class="inline">Anvil-Setup.exe</code> is the installer; the MSI, the versioned installer and the portable zip are on the releases page.</p>
-          </div>
-        </header>
+      <div class="callout">
+        <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l8 3v6c0 5-4 8-8 9-4-1-8-4-8-9V6z"/><path d="M9 12l2 2 4-4"/></svg>
+        <p><b>Test connection</b> makes one real, minimal call. Keys are kept in the Windows Credential Manager, with <code class="inline">secrets.json</code> as the fallback when that is not available. They are never written to <code class="inline">config.json</code>, never logged and never put into generated projects. A key goes only to the provider you pick. Anvil has no account and no cloud of its own.</p>
+      </div>
+    </div>
+  </section>
 
-        <div class="cols dl-grid">
-          <div class="card" data-reveal>
-            <div class="card-h">
-              <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v12M7 11l5 5 5-5M5 20h14"/></svg>
-              Install and run
-              <span class="sub">Anvil-Setup.exe</span>
-            </div>
-            <div class="card-b flush">
-              <div class="steps">
-                <div class="step-row">
-                  <span class="step-n" aria-hidden="true">1</span>
-                  <div class="step-t">
-                    <b>Download <code class="inline">Anvil-Setup.exe</code>.</b>
-                    <p>One click. This file name is stable, so the button always gets the newest installer from the latest GitHub release.</p>
-                  </div>
-                </div>
-                <div class="step-row">
-                  <span class="step-n" aria-hidden="true">2</span>
-                  <div class="step-t">
-                    <b>Run <code class="inline">Anvil-Setup.exe</code>.</b>
-                    <p>The installer is for Windows 10 and 11 (x64). It installs for the current user, adds a Start menu entry and opens Anvil when setup finishes.</p>
-                  </div>
-                </div>
-                <div class="step-row">
-                  <span class="step-n" aria-hidden="true">3</span>
-                  <div class="step-t">
-                    <b>Allow it once if SmartScreen asks.</b>
-                    <p>The build is unsigned, so Windows may show &ldquo;Windows protected your PC&rdquo;. Choose <strong>More info</strong>, then <strong>Run anyway</strong>.</p>
-                  </div>
-                </div>
-                <div class="step-row">
-                  <span class="step-n" aria-hidden="true">4</span>
-                  <div class="step-t">
-                    <b>Connect a model in Model API.</b>
-                    <p>Anvil keeps its settings and servers in <code class="inline">%USERPROFILE%\Anvil</code>; the window starts its own local backend. For Ollama local, run <code class="inline">ollama serve</code> first and press Test connection. For the others, paste a key. Then press Save &amp; use.</p>
-                  </div>
-                </div>
-                <div class="step-row">
-                  <span class="step-n" aria-hidden="true">5</span>
-                  <div class="step-t">
-                    <b>Describe a server and press Build production server.</b>
-                    <p>Watch the live feed while the model writes and Anvil checks it. When it finishes, open the server under Servers, Tools, Inspector &amp; tests, and Package.</p>
-                  </div>
-                </div>
-                <div class="step-row loop">
-                  <span class="step-n" aria-hidden="true">&#8635;</span>
-                  <div class="step-t">
-                    <b>Done with a server? Delete it with a confirm step.</b>
-                    <p>Open Servers, press Delete on a row, and confirm. Anvil removes only that server&rsquo;s folder from your Anvil data folder.</p>
-                  </div>
-                </div>
-                <figure class="del-shot" style="margin:6px 0 14px">
-                  <div class="frame">
-                    <img src="/anvil/assets/shots/servers-delete.webp" width="1100" height="679" alt="The Servers screen in Anvil with the delete confirmation open. The dialog asks to delete the stripe-ops server and says it removes that folder and every file inside it from the Anvil data folder." loading="lazy" decoding="async">
-                  </div>
-                  <figcaption><span class="cap-dot" aria-hidden="true"></span> Servers screen: Delete asks for confirmation before removing the folder.</figcaption>
-                </figure>
-              </div>
-            </div>
-          </div>
+  <!-- ============================== DOWNLOAD ============================== -->
+  <section class="band band-alt" id="download">
+    <div class="wrap">
+      <header class="sec-head">
+        <h2>Install on Windows</h2>
+        <p>One setup file from the latest GitHub release. The MSI, the versioned installer and the portable zip wait on the releases page for anyone who needs them.</p>
+      </header>
 
-          <div class="stack">
-            <div class="card" data-reveal>
-              <div class="card-h">
-                <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12l5 5 9-10"/></svg>
-                Before your first build
+      <div class="dl-cols">
+        <div>
+          <ol class="steps">
+            <li>
+              <span class="n" aria-hidden="true">1</span>
+              <div class="t">
+                <b>Download <code class="inline">Anvil-Setup.exe</code>.</b>
+                <p>One click. The file name is stable, so the button always fetches the newest installer from the latest GitHub release.</p>
               </div>
-              <div class="card-b">
-                <ul class="checks">
-                  <li><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12l5 5 9-10"/></svg><span>Windows 10 or 11, x64.</span></li>
-                  <li><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12l5 5 9-10"/></svg><span>WebView2 runtime. Windows 11 already has it; the Windows 10 installer downloads it if it is missing.</span></li>
-                  <li><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12l5 5 9-10"/></svg><span>A model: Ollama running locally, or an API key for Ollama Cloud, Anthropic, OpenAI or OpenRouter.</span></li>
-                  <li><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12l5 5 9-10"/></svg><span>No separate Node install: the desktop app bundles its own runtime.</span></li>
-                  <li><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12l5 5 9-10"/></svg><span>Optional: Docker, only if you want Anvil to build the generated image.</span></li>
-                </ul>
+            </li>
+            <li>
+              <span class="n" aria-hidden="true">2</span>
+              <div class="t">
+                <b>Run <code class="inline">Anvil-Setup.exe</code>.</b>
+                <p>The installer is for Windows 10 and 11 (x64). It installs for the current user, adds a Start menu entry and opens Anvil when setup finishes.</p>
               </div>
-            </div>
+            </li>
+            <li>
+              <span class="n" aria-hidden="true">3</span>
+              <div class="t">
+                <b>Allow it once if SmartScreen asks.</b>
+                <p>The build is unsigned, so Windows may show &ldquo;Windows protected your PC&rdquo;. Choose <strong>More info</strong>, then <strong>Run anyway</strong>.</p>
+              </div>
+            </li>
+            <li>
+              <span class="n" aria-hidden="true">4</span>
+              <div class="t">
+                <b>Connect a model in Model API.</b>
+                <p>Anvil keeps its settings and servers in <code class="inline">%USERPROFILE%\Anvil</code>, and the window starts its own local backend. For Ollama local, run <code class="inline">ollama serve</code> first and press Test connection. For the others, paste a key. Then press Save &amp; use.</p>
+              </div>
+            </li>
+            <li>
+              <span class="n" aria-hidden="true">5</span>
+              <div class="t">
+                <b>Describe a server and press Build production server.</b>
+                <p>Watch the live feed while the model writes and Anvil checks it. When it finishes, open the server under Servers, Tools, Inspector &amp; tests and Package.</p>
+              </div>
+            </li>
+            <li class="loop">
+              <span class="n" aria-hidden="true">&#8635;</span>
+              <div class="t">
+                <b>Done with a server? Delete it, with a confirm step.</b>
+                <p>Open Servers, press Delete on a row, and confirm. Anvil removes only that server&rsquo;s folder from your Anvil data folder.</p>
+              </div>
+            </li>
+          </ol>
 
-            <div class="card" data-reveal>
-              <div class="card-h">
-                <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h18v7H3zM3 13h18v7H3zM7 7.5h.01M7 16.5h.01"/></svg>
-                Where your data lives
-              </div>
-              <div class="card-b">
-                <dl class="kv">
-                  <div>
-                    <dt><code>%USERPROFILE%\Anvil\servers\&lt;slug&gt;</code></dt>
-                    <dd>Each generated MCP server project. Uninstalling Anvil keeps them.</dd>
-                  </div>
-                  <div>
-                    <dt><code>%USERPROFILE%\Anvil\config.json</code></dt>
-                    <dd>Selected provider, base URL and model. No keys.</dd>
-                  </div>
-                  <div>
-                    <dt>Windows Credential Manager</dt>
-                    <dd>Your API keys. Fallback: <code class="inline">%USERPROFILE%\Anvil\secrets.json</code> with owner-only permissions.</dd>
-                  </div>
-                </dl>
-              </div>
+          <figure class="plate del-plate">
+            <div class="shot">
+              <img src="/anvil/assets/shots/servers-delete.webp" width="1100" height="679" alt="The Servers screen in Anvil with the delete confirmation open. The dialog asks to delete the stripe-ops server and says it removes that folder and every file inside it from the Anvil data folder." loading="lazy" decoding="async">
             </div>
-
-            <div class="note warn" data-reveal>
-              <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4l9 16H3z"/><path d="M12 10v4M12 17h.01"/></svg>
-              <div>
-                <b>The Windows build is unsigned.</b> SmartScreen may show &ldquo;Windows protected your PC&rdquo;. Choose <b>More info</b>, then <b>Run anyway</b>. Checksums for each installer are on the release page.
-              </div>
-            </div>
-          </div>
+            <figcaption>Servers screen: Delete asks for confirmation before removing the folder.</figcaption>
+          </figure>
         </div>
 
-        <div class="note" data-reveal>
-          <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v12M7 11l5 5 5-5M5 20h14"/></svg>
-          <div>
-            <b>Want another format?</b> The MSI (<code class="inline">Anvil_0.x.x_x64_en-US.msi</code>), the versioned installer (<code class="inline">Anvil_0.x.x_x64-setup.exe</code>) and the portable zip (<code class="inline">anvil-windows.zip</code>) are on the <a href="https://github.com/Nom-nom-hub/anvil/releases/latest" target="_blank" rel="noopener">releases page</a>, with checksums for each file.
-          </div>
-        </div>
+        <aside class="dl-ref">
+          <h3>Before your first build</h3>
+          <ul class="checks">
+            <li><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12l5 5 9-10"/></svg><span>Windows 10 or 11, x64.</span></li>
+            <li><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12l5 5 9-10"/></svg><span>WebView2 runtime. Windows 11 already has it; the Windows 10 installer downloads it if it is missing.</span></li>
+            <li><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12l5 5 9-10"/></svg><span>A model: Ollama running locally, or an API key for Ollama Cloud, Anthropic, OpenAI or OpenRouter.</span></li>
+            <li><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12l5 5 9-10"/></svg><span>No separate Node install. The desktop app bundles its own runtime.</span></li>
+            <li><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12l5 5 9-10"/></svg><span>Docker is optional, and only needed if you want Anvil to build the generated image.</span></li>
+          </ul>
 
-        <div class="cta" data-reveal>
-          <div class="cta-main">
-            <a class="btn pri lg" href="https://github.com/Nom-nom-hub/anvil/releases/latest/download/Anvil-Setup.exe">
-              <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v12M7 11l5 5 5-5M5 20h14"/></svg>
-              Download Anvil-Setup.exe
-            </a>
-            <span class="fineprint">Points at the latest GitHub release &middot; MIT licensed &middot; Windows 10 / 11 x64</span>
+          <h3>Where your data lives</h3>
+          <div class="paths">
+            <div class="path-row">
+              <div class="path-line">
+                <code>%USERPROFILE%\Anvil\servers\&lt;slug&gt;</code>
+                <button class="copy" type="button" data-copy="%USERPROFILE%\Anvil\servers\<slug>">Copy</button>
+              </div>
+              <p>Each generated MCP server project. Uninstalling Anvil keeps them.</p>
+            </div>
+            <div class="path-row">
+              <div class="path-line">
+                <code>%USERPROFILE%\Anvil\config.json</code>
+                <button class="copy" type="button" data-copy="%USERPROFILE%\Anvil\config.json">Copy</button>
+              </div>
+              <p>The selected provider, base URL and model. No keys.</p>
+            </div>
+            <div class="path-row">
+              <div class="path-line">
+                <code>Windows Credential Manager</code>
+              </div>
+              <p>Your API keys. Fallback: <code class="inline">%USERPROFILE%\Anvil\secrets.json</code> with owner-only permissions.</p>
+            </div>
           </div>
-          <div class="cta-links">
-            <a class="link" href="https://github.com/Nom-nom-hub/anvil/releases/latest" target="_blank" rel="noopener">All releases
-              <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 17L17 7M9 7h8v8"/></svg>
-            </a>
-            <a class="link" href="https://github.com/Nom-nom-hub/anvil" target="_blank" rel="noopener">Source on GitHub
-              <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 17L17 7M9 7h8v8"/></svg>
-            </a>
+
+          <div class="callout warn">
+            <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4l9 16H3z"/><path d="M12 10v4M12 17h.01"/></svg>
+            <p><b>The Windows build is unsigned.</b> SmartScreen may show &ldquo;Windows protected your PC&rdquo;. Choose <b>More info</b>, then <b>Run anyway</b>. Checksums for each installer are on the release page.</p>
           </div>
+
+          <div class="callout">
+            <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v12M7 11l5 5 5-5M5 20h14"/></svg>
+            <p><b>Want another format?</b> The MSI (<code class="inline">Anvil_0.x.x_x64_en-US.msi</code>), the versioned installer (<code class="inline">Anvil_0.x.x_x64-setup.exe</code>) and the portable zip (<code class="inline">anvil-windows.zip</code>) are on the <a href="https://github.com/Nom-nom-hub/anvil/releases/latest" target="_blank" rel="noopener">releases page</a>, with checksums for each file.</p>
+          </div>
+        </aside>
+      </div>
+
+      <div class="cta">
+        <div class="cta-main">
+          <a class="btn btn-light btn-lg" href="https://github.com/Nom-nom-hub/anvil/releases/latest/download/Anvil-Setup.exe">Download Anvil-Setup.exe</a>
+          <p class="small">Points at the latest GitHub release. MIT licensed. Windows 10 and 11 (x64).</p>
+        </div>
+        <div class="cta-links">
+          <a class="tlink" href="https://github.com/Nom-nom-hub/anvil/releases/latest" target="_blank" rel="noopener">All releases</a>
+          <a class="tlink" href="https://github.com/Nom-nom-hub/anvil" target="_blank" rel="noopener">Source on GitHub</a>
         </div>
       </div>
-    </section>
+    </div>
+  </section>
+</main>
 
-    <footer class="foot">
-      <div class="sec-inner foot-in">
-        <span class="foot-brand"><b>Anvil</b> &middot; Windows desktop app for MCP servers</span>
-        <nav class="foot-links" aria-label="Footer">
-          <a href="https://github.com/Nom-nom-hub/anvil/blob/main/LICENSE" target="_blank" rel="noopener">MIT license</a>
-          <a href="https://github.com/Nom-nom-hub/anvil" target="_blank" rel="noopener">GitHub repository</a>
-          <a href="https://github.com/Nom-nom-hub/anvil/releases/latest" target="_blank" rel="noopener">Downloads</a>
-        </nav>
-      </div>
-    </footer>
-  </main>
-</div>
+<footer class="foot">
+  <div class="wrap foot-row">
+    <div class="foot-brand">
+      <a class="brand" href="#top">Anvil</a>
+      <p>Windows desktop app for MCP servers. MIT licensed.</p>
+    </div>
+    <nav class="foot-links" aria-label="Footer">
+      <a href="https://github.com/Nom-nom-hub/anvil/blob/main/LICENSE" target="_blank" rel="noopener">MIT license</a>
+      <a href="https://github.com/Nom-nom-hub/anvil" target="_blank" rel="noopener">GitHub repository</a>
+      <a href="https://github.com/Nom-nom-hub/anvil/releases/latest" target="_blank" rel="noopener">Downloads</a>
+    </nav>
+  </div>
+</footer>
 
 <script src="/anvil/assets/site.js" defer></script>
 </body>
