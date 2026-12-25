@@ -44,7 +44,7 @@ jobs:
       - run: npm test
   release-windows:
     needs: test-windows
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: false
     runs-on: windows-latest
     timeout-minutes: 60
     permissions:
@@ -163,13 +163,11 @@ jobs:
           - ``Anvil_${version}_x64_en-US.msi`` - MSI package for managed or scripted installs.
           - ``anvil-windows.zip`` - the installer, the MSI, a portable folder (``Anvil.exe`` plus its ``server`` folder) and ``README.md`` with install steps.
 
-          Changes in this build (v0.2.4):
-          - Anvil can now update itself: on launch (and from "Check for updates" on the Model API screen) it asks GitHub for the latest release. If a newer version exists, a plain bar shows "Anvil <version> is ready" with the download size and an Update button. Update downloads ``Anvil-Setup.exe`` to a temp folder with progress and a Cancel button, checks the file, runs the installer silently and relaunches Anvil. Your servers, models and settings in ``%USERPROFILE%\Anvil`` are not touched. Nothing is installed unless you press Update.
-          - Fixed: the model dropdowns now open, take a click or the keyboard, and keep the picked model after you close and reopen the app. The picked model is sent to the engine on the next call.
-          - The New server screen no longer shows the "What 'production' adds" list. Generated servers still get all of those features.
-          - The build screen shows one live status line ("Generating the tool spec", "Writing the project files", "Installing dependencies", "Running tests", "Done") instead of the numbered 1-5 step list. The build log stays full width below it.
-          - Run tests now sits only on Inspector & tests. Export bundle now sits only on Package.
-          - Installing over an older version keeps your servers, settings and data in ``%USERPROFILE%\Anvil``.
+          Changes in this build (v0.2.5):
+          - Built servers can heal themselves when the outside API changes shape. On Servers, each built server has one "Check this server" button. Anvil runs the server's own test calls against the real API with the saved key and records what comes back. If a call fails like a schema or endpoint change (400/404/422, a renamed field, missing response fields, or a new required header), a plain line names the tool and the changed field and offers "Fix this server".
+          - "Fix this server" sends the tool source, the failing call and the real response to the model and asks for the smallest patch. The patch is compiled and tested in a hidden staging folder against the real API before anything is saved. If the test passes, "Save fix" rewrites the server files, bumps the server's own version patch and logs the before and after of every changed file under ``%USERPROFILE%\Anvil\heals\<slug>``. A saved fix has an "Undo fix" button. If the fix fails, the old file stays byte for byte. Anvil never rewrites a server silently.
+          - Before any tool output goes back into the model, Anvil scans it for instruction-like text ("ignore previous instructions", "system:", "you are now", requests to read a file or send data, and long prompt-like blocks). Suspicious output is wrapped in a clear untrusted-data boundary without removing any data, and the feed shows a small "Untrusted text in result" chip on that call. Plain pattern matching and size limits; no new dependency.
+          - The top toolbar, dark look, one-line build status and page layout are unchanged.
 
           The build is unsigned. Windows SmartScreen may warn the first time: choose More info, then Run anyway.
 
