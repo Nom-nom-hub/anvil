@@ -506,8 +506,15 @@ fn retry_start(app: AppHandle) {
 #[tauri::command]
 fn set_window_title(app: AppHandle, title: String) {
     let title: String = title.chars().take(120).collect();
+    let mut done = false;
     if let Some(window) = app.get_webview_window("main") {
-        let _ = window.set_title(&title);
+        done = window.set_title(&title).is_ok();
+    }
+    if let Some(state) = app.try_state::<ShellState>() {
+        log_line(
+            &state.log_path,
+            &format!("window title set: {title} (ok: {done})"),
+        );
     }
 }
 

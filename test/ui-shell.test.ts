@@ -72,6 +72,26 @@ describe("desktop app frame", () => {
     expect(win.url).toBe("shell.html");
   });
 
+  it("lets the local app page on 127.0.0.1 set the real window title", () => {
+    const build = read("src-tauri/build.rs");
+    for (const command of ["retry_start", "quit_app", "set_window_title"]) {
+      expect(build).toContain(`"${command}"`);
+    }
+    const local = JSON.parse(read("src-tauri/capabilities/default.json")) as { local: boolean; permissions: string[] };
+    expect(local.local).toBe(true);
+    expect(local.permissions).toEqual(expect.arrayContaining(["allow-retry-start", "allow-quit-app", "allow-set-window-title"]));
+    const remote = JSON.parse(read("src-tauri/capabilities/remote-app.json")) as {
+      windows: string[];
+      local: boolean;
+      remote: { urls: string[] };
+      permissions: string[];
+    };
+    expect(remote.windows).toContain("main");
+    expect(remote.local).toBe(false);
+    expect(remote.remote.urls).toContain("http://127.0.0.1:*");
+    expect(remote.permissions).toContain("allow-set-window-title");
+  });
+
   it("ships templates inside the server resources and keeps versions in step", () => {
     expect(tauri.bundle.resources).toContain("server/**/*");
     expect(tauri.bundle.resources).toContain("server/templates/**/*");
