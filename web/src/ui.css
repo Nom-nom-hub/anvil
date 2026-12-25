@@ -1,3 +1,6 @@
+/* v0.2.8 additions: imported mark, import line and export message. */
+.m.imported{background:var(--accent-soft);color:var(--accent);border:1px solid rgba(110,231,200,.32)}
+.import-line{padding:9px 15px 0;margin-top:0}
 /* v0.2.7 additions: Add a tool panel, the new-tool mark and starter recipes. */
 .add-panel{flex-basis:100%;order:2;margin-bottom:0}
 .add-panel[hidden]{display:none}

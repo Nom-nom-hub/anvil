@@ -88,6 +88,10 @@ export interface ServerMeta {
   files: string[];
   secretName: string;
   newTools?: string[];
+  imported?: boolean;
+  importedAt?: string;
+  importedFrom?: string;
+  keychainSlug?: string;
   lastError?: string;
 }
 
@@ -128,6 +132,7 @@ export type UseStatus = "created" | "written" | "missing-folder" | "parse-error"
 export interface ServerUseEntry {
   command: string;
   args: string[];
+  env?: Record<string, string>;
 }
 
 export interface UseResult {
@@ -141,6 +146,24 @@ export interface UseResult {
   message: string;
   backupPath: string | null;
   restartNote: string;
+  envKeys: string[];
+  missingKeys: string[];
+  secretLine: string | null;
+  missingLine: string | null;
+}
+
+export interface ServerExportResult {
+  slug: string;
+  fileName: string;
+  exportPath: string;
+  bytes: number;
+  fileCount: number;
+}
+
+export interface ServerImportResult {
+  slug: string;
+  importedFrom: string;
+  meta: ServerMeta;
 }
 
 export type StepKey = "spec" | "implementation" | "tests" | "security" | "docs";
@@ -326,11 +349,7 @@ export type BuildEvent =
   | { seq: number; type: "activity"; entry: ActivityEntry }
   | { seq: number; type: "done"; status: "ready" | "needs_review" | "failed"; slug: string; error?: string };
 
-export async function api<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(path, {
-    ...init,
-    headers: { ...(init?.body ? { "content-type": "application/json" } : {}), ...(init?.headers ?? {}) },
-  });
+async function parseApiResponse<T>(response: Response): Promise<T> {
   const text = await response.text();
   let data: unknown;
   try {
@@ -343,6 +362,19 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
     throw new Error(message);
   }
   return data as T;
+}
+
+export async function api<T>(path: string, init?: RequestInit): Promise<T> {
+  const response = await fetch(path, {
+    ...init,
+    headers: { ...(init?.body ? { "content-type": "application/json" } : {}), ...(init?.headers ?? {}) },
+  });
+  return parseApiResponse<T>(response);
+}
+
+export async function postZip<T>(path: string, body: ArrayBuffer): Promise<T> {
+  const response = await fetch(path, { method: "POST", headers: { "content-type": "application/zip" }, body });
+  return parseApiResponse<T>(response);
 }
 
 export function post<T>(path: string, body: unknown): Promise<T> {
