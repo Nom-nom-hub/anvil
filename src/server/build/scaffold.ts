@@ -62,6 +62,7 @@ export function generatedPackageJson(spec: ServerSpec): string {
 }
 
 export function generatedServerManifest(spec: ServerSpec): string {
+  const localOnly = spec.api.baseUrl === "https://local.invalid";
   return `${JSON.stringify(
     {
       $schema: "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
@@ -74,14 +75,18 @@ export function generatedServerManifest(spec: ServerSpec): string {
           identifier: spec.packageName,
           version: SERVER_VERSION,
           transport: { type: "stdio" },
-          environmentVariables: [
-            {
-              name: spec.auth.secretName,
-              description: `${spec.api.name} credential. Prefer the OS keychain entry created with "npm run set-secret -- ${spec.auth.secretName}".`,
-              isRequired: true,
-              isSecret: true,
-            },
-          ],
+          ...(localOnly
+            ? {}
+            : {
+                environmentVariables: [
+                  {
+                    name: spec.auth.secretName,
+                    description: `${spec.api.name} credential. Prefer the OS keychain entry created with "npm run set-secret -- ${spec.auth.secretName}".`,
+                    isRequired: true,
+                    isSecret: true,
+                  },
+                ],
+              }),
         },
       ],
     },
@@ -200,6 +205,7 @@ export function scaffoldProject(projectDir: string, spec: ServerSpec): ScaffoldR
     "src/errors.ts": apply(template("src/errors.ts"), vars),
     "src/redact.ts": apply(template("src/redact.ts"), vars),
     "src/tool.ts": apply(template("src/tool.ts"), vars),
+    "src/local.ts": apply(template("src/local.ts.tpl"), vars),
     "src/auth.ts": apply(template("src/auth.ts.tpl"), vars),
     "src/config.ts": apply(template("src/config.ts.tpl"), vars),
     "src/http.ts": apply(template("src/http.ts"), vars).replace("__AUTH_HEADER_LINE__", authHeaderLine),

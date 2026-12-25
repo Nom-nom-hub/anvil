@@ -28,6 +28,8 @@ export interface ServerMeta {
   spec: ServerSpec;
   files: string[];
   secretName: string;
+  /** Tool names added after the first build, shown with a "new" mark on the Tools page. */
+  newTools?: string[];
   lastError?: string;
 }
 

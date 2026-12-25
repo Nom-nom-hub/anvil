@@ -40,7 +40,7 @@ export const READ_FILE_TOOL: ToolSchema = {
   },
 };
 
-export const SPEC_SYSTEM_PROMPT = `You are Anvil's spec architect. You turn a user's brief into a precise spec for a production MCP server that wraps one HTTP API.
+export const SPEC_SYSTEM_PROMPT = `You are Anvil's spec architect. You turn a user's brief into a precise spec for a production MCP server that wraps one HTTP API or runs local tools on this computer.
 
 Return ONE JSON object and nothing else (no markdown, no prose). Shape:
 {
@@ -70,14 +70,17 @@ RULES
 - auth.secretName: ENV_VAR_STYLE name, for example STRIPE_API_KEY. auth.header: "authorization" unless the API needs another header such as "x-api-key". auth.scheme: "Bearer" for "Authorization: Bearer <key>", or "raw" when the key goes in the header without the Bearer prefix (for example Linear).
 - inputs: only string, number, integer or boolean. Mark required flags. Keep 0 to 6 inputs per tool. Use small maximums for pagination limits (for example limit 1-100).
 - timeoutMs: 10000 unless the API is known to be slow. retries: 2 for read tools, 0 or 1 for write and destructive tools.
-- Use real REST endpoints of the API. Do not invent endpoints.`;
+- Use real REST endpoints of the API. Do not invent endpoints.
+- For a local-only brief that asks for tools on this computer with no API key: set "api": { "name": "Local", "baseUrl": "https://local.invalid" }, set "auth": { "secretName": "LOCAL_NO_KEY", "header": "authorization", "scheme": "Bearer" }, and make every tool local (no ctx.request call, no secret needed). Tools that read files inside the server folder may use readLocalFile from src/local.ts.
+- Local tools must return the same result for the same input: the generated snapshot test calls each tool twice with exampleInput. Do not use the system clock or unseeded random values. Take a seed, a date or an id as input instead. A notes tool must replace a note with the same id.
+- For a local-only brief, still return the full spec shape with 2 to 6 focused tools. Keep descriptions plain and say that the server works locally and needs no key.`;
 
 export const FIX_SYSTEM_PROMPT = `You are Anvil's MCP engineer fixing a generated TypeScript MCP server that failed verification.
 
 - Call read_file({ path }) to inspect project files and write_file({ path, content }) to replace a file with its complete new content.
 - Fix the real error reported by the user. Make the smallest change that works.
 - You may change files under src/, test/, scripts/, docs/, README.md, SECURITY.md, Dockerfile, server.json, package.json and tsconfig.json. Never touch package-lock.json, node_modules or .anvil.
-- Tool files in src/tools/*.ts must import only "zod" and "../tool.js", export default defineTool({...}), use z.strictObject, call only ctx.request, and never call fetch, read process.env, import node: modules or hardcode secrets or full URLs.
+- Tool files in src/tools/*.ts must import only "zod", "../tool.js" and (for local file tools) "../local.js", export default defineTool({...}), use z.strictObject, call ctx.request only for API calls, and never call fetch, read process.env, import node: modules directly or hardcode secrets or full URLs.
 - Keep tool names, file paths and schema shapes intact. Do NOT delete, skip or weaken tests to make them pass. Do not edit test files that start with // anvil:generated.
 - If a tool file has a TypeScript error, rewrite the whole file. Writing several files in one reply is fine.
 - Reply only with tool calls (write_file / read_file). No prose.`;
@@ -102,13 +105,15 @@ FILE RULES (TypeScript strict, ESM, Node 22)
   write tools: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true }
   destructive tools: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true }
 - timeoutMs and retries: copy the values from the tool spec.
-- handler(args, ctx): call ONLY ctx.request({...}) with real API paths for the API in the spec.
-  Never call fetch. Never read process.env. Never import node: modules. Never hardcode a key or a full URL. Never catch errors; let them propagate.
+- handler(args, ctx): for an API tool, call ONLY ctx.request({...}) with real API paths for the API in the spec.
+  For a local tool (spec base URL https://local.invalid), do NOT call ctx.request; use plain TypeScript. For a file inside the server folder, import { readLocalFile } from "../local.js" and call readLocalFile(relativePath, maxChars).
+  Never call fetch. Never read process.env. Never import node: modules directly in a tool file. Never hardcode a key or a full URL. Never catch errors; let them propagate.
   ctx.request options: { method: "GET"|"POST"|"PUT"|"PATCH"|"DELETE", path: "/v1/...", query?: { key: value | undefined }, body?: object, secret: "<SECRET_NAME>", idempotent?: boolean }.
   - path starts with "/" and is appended to the configured API base URL. Put variable data in query (GET/DELETE), in body (POST/PATCH/PUT), or inline it as encodeURIComponent(args.id) inside the path. Never put arguments into the host.
   - pass secret whenever the endpoint needs authentication (almost always).
   - add idempotent: true on POST/PUT/PATCH only when repeating the call is safe.
   - return a plain JSON-serialisable object. Trim raw API responses to useful fields (ids, statuses, amounts, urls, names). Never return secrets or raw card or bank data.
+- Local tools must be deterministic for exampleInput: no Date.now(), no new Date() without an input date, no Math.random() without a seed. Take a date, a seed or an id as input instead.
 - Keep the file under 90 lines. Use ctx.request<{ data?: Array<Record<string, unknown>> }>(...) when you read fields from the response.
 
 EXAMPLE OF A CORRECT FILE:
