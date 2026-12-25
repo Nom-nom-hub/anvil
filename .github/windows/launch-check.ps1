@@ -62,7 +62,7 @@ try {
   while ((Get-Date) -lt $deadline) {
     if (Test-Path $log) {
       $text = Get-Content $log -Raw -ErrorAction SilentlyContinue
-      if ($text -and $text -match "port:\s*(\d+)") { $port = [int]$Matches[1]; break }
+      if ($text -and $text -match "chosen port\s+(\d+)") { $port = [int]$Matches[1]; break }
     }
     if ($proc.HasExited) { break }
     Start-Sleep -Milliseconds 500
