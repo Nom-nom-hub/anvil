@@ -34,3 +34,79 @@ jobs:
       - run: npm run typecheck
       - run: npm run build
       - run: npm test
+  release-windows:
+    needs: test-windows
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: windows-latest
+    timeout-minutes: 60
+    permissions:
+      contents: write
+    env:
+      ANVIL_HOME: D:\a\anvil-ci
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+      - name: Install dependencies
+        run: npm ci
+      - name: Build UI and server
+        run: npm run build
+      - name: Bundle backend and node.exe for the desktop app
+        run: npm run bundle:server
+      - name: Build Tauri app (NSIS, MSI, exe)
+        run: npm run tauri build
+      - name: Package anvil-windows.zip
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $bundle = "src-tauri/target/release/bundle"
+          $out = "dist/windows"
+          Remove-Item -Recurse -Force $out -ErrorAction SilentlyContinue
+          New-Item -ItemType Directory -Force -Path "$out/portable" | Out-Null
+          $exe = Get-ChildItem "src-tauri/target/release/*.exe" | Select-Object -First 1
+          Copy-Item $exe.FullName "$out/portable/"
+          Copy-Item -Recurse "src-tauri/server" "$out/portable/server"
+          Copy-Item ".github/windows/README-WINDOWS.md" "$out/README.md"
+          $setup = Get-ChildItem "$bundle/nsis/*.exe" | Select-Object -First 1
+          $msi = Get-ChildItem "$bundle/msi/*.msi" | Select-Object -First 1
+          Copy-Item $setup.FullName "$out/"
+          Copy-Item $msi.FullName "$out/"
+          Compress-Archive -Path "$out/*" -DestinationPath "anvil-windows.zip" -Force
+          $hash = (Get-FileHash "anvil-windows.zip" -Algorithm SHA256).Hash
+          "SHA256 $hash" | Out-File -Encoding ascii "anvil-windows.zip.sha256.txt"
+          Get-Item "anvil-windows.zip" | Select-Object Name, Length
+          Get-ChildItem $out | Select-Object Name
+      - name: Publish GitHub release v0.2.0
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = "Continue"
+          $tag = "v0.2.0"
+          $hash = (Get-Content "anvil-windows.zip.sha256.txt") -replace "SHA256 ", ""
+          $notes = @"
+          Anvil v0.2.0: first Windows desktop build (Tauri 2).
+
+          Download `anvil-windows.zip` and see `README.md` inside for steps. It contains:
+          - the NSIS installer (recommended, installs for the current user and adds a Start menu entry)
+          - the MSI package
+          - a portable folder (`Anvil.exe` plus its `server` folder)
+
+          The build is unsigned. Windows SmartScreen may warn the first time: choose More info, then Run anyway.
+
+          SHA-256 of `anvil-windows.zip`: $hash
+          "@
+          gh release view $tag *> $null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create $tag --target main --title "Anvil v0.2.0 - Windows desktop app" --notes $notes
+          } else {
+            gh release edit $tag --notes $notes
+          }
+          gh release upload $tag anvil-windows.zip --clobber
+          gh release view $tag --json url,assets

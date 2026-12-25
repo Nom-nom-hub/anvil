@@ -1,6 +1,6 @@
 {
   "name": "anvil-mcp-builder",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "description": "Anvil: a local, Windows-first desktop tool that builds verified MCP servers with your own model API.",
   "license": "MIT",
@@ -16,7 +16,9 @@
     "start": "node dist-server/server/index.js",
     "typecheck": "tsc -p tsconfig.server.json --noEmit && tsc -p web/tsconfig.json --noEmit",
     "test": "vitest run",
-    "stub:ollama": "tsx scripts/stub-ollama.ts"
+    "stub:ollama": "tsx scripts/stub-ollama.ts",
+    "bundle:server": "node scripts/bundle-server.mjs",
+    "tauri": "npx --yes @tauri-apps/cli@2.13.1"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.3",
