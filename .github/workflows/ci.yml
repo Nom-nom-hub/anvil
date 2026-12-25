@@ -92,49 +92,7 @@ jobs:
         run: npm run tauri build
       - name: Verify installers contain the server folder
         shell: pwsh
-        run: |
-          $ErrorActionPreference = "Stop"
-          $bundle = "src-tauri/target/release/bundle"
-          $setup = Get-ChildItem "$bundle/nsis/*.exe" | Select-Object -First 1
-          $msi = Get-ChildItem "$bundle/msi/*.msi" | Select-Object -First 1
-          $required = @(
-            "server/node.exe",
-            "server/dist-server/server/index.js",
-            "server/web/dist/index.html",
-            "server/web/dist/shell.html",
-            "server/node_modules/@modelcontextprotocol/sdk/package.json"
-          )
-          function Test-ServerFolder([string]$root, [string]$label) {
-            foreach ($rel in $required) {
-              $path = Join-Path $root $rel
-              if (-not (Test-Path -PathType Leaf $path)) { throw "$label does not contain $rel" }
-            }
-            Write-Host "OK $label contains the server folder ($($required.Count) files checked)"
-          }
-          # 1. NSIS installer: silent install for the current user into a temp folder.
-          $nsisDir = Join-Path $env:RUNNER_TEMP "anvil-nsis-check"
-          Remove-Item -Recurse -Force $nsisDir -ErrorAction SilentlyContinue
-          $proc = Start-Process $setup.FullName -ArgumentList "/S", "/D=$nsisDir" -Wait -PassThru
-          Write-Host "NSIS installer exit code: $($proc.ExitCode)"
-          $nsisExe = Get-ChildItem $nsisDir -Recurse -Filter "Anvil.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
-          if (-not $nsisExe) {
-            $defaultDir = Join-Path $env:LOCALAPPDATA "Anvil"
-            $nsisExe = Get-ChildItem $defaultDir -Recurse -Filter "Anvil.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
-          }
-          if (-not $nsisExe) { throw "The NSIS installer did not put Anvil.exe on disk." }
-          Write-Host "NSIS install folder: $($nsisExe.DirectoryName)"
-          Test-ServerFolder $nsisExe.DirectoryName "The NSIS install"
-          # 2. MSI package: administrative install extracts the payload.
-          $msiDir = Join-Path $env:RUNNER_TEMP "anvil-msi-check"
-          Remove-Item -Recurse -Force $msiDir -ErrorAction SilentlyContinue
-          $proc = Start-Process msiexec.exe -ArgumentList "/a", "`"$($msi.FullName)`"", "/qn", "TARGETDIR=`"$msiDir`"" -Wait -PassThru
-          Write-Host "MSI administrative install exit code: $($proc.ExitCode)"
-          if ($proc.ExitCode -ne 0) { throw "MSI administrative install failed with exit code $($proc.ExitCode)" }
-          $msiNode = Get-ChildItem $msiDir -Recurse -Filter "node.exe" -ErrorAction SilentlyContinue |
-            Where-Object { $_.Directory.Name -eq "server" } | Select-Object -First 1
-          if (-not $msiNode) { throw "The MSI payload does not contain server\node.exe." }
-          Write-Host "MSI payload server folder: $($msiNode.DirectoryName)"
-          Test-ServerFolder $msiNode.DirectoryName "The MSI payload"
+        run: ./.github/windows/verify-installers.ps1
       - name: Package anvil-windows.zip
         shell: pwsh
         run: |
