@@ -23,7 +23,7 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 40
     env:
-      ANVIL_HOME: D:\\a\\anvil-ci
+      ANVIL_HOME: D:\a\anvil-ci
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -50,7 +50,7 @@ jobs:
     permissions:
       contents: write
     env:
-      ANVIL_HOME: D:\\a\\anvil-ci
+      ANVIL_HOME: D:\a\anvil-ci
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -87,7 +87,7 @@ jobs:
             Write-Host "OK bundled: $rel"
           }
           $repoTemplates = (Resolve-Path "templates").Path
-          $repoTemplateFiles = @(Get-ChildItem $repoTemplates -Recurse -File -Force | ForEach-Object { $_.FullName.Substring($repoTemplates.Length + 1).Replace("\\", "/") })
+          $repoTemplateFiles = @(Get-ChildItem $repoTemplates -Recurse -File -Force | ForEach-Object { $_.FullName.Substring($repoTemplates.Length + 1).Replace("\", "/") })
           foreach ($rel in $repoTemplateFiles) {
             $path = Join-Path $server "templates" $rel
             if (-not (Test-Path -PathType Leaf $path)) { throw "Bundled server is missing template file: $path" }
@@ -144,7 +144,7 @@ jobs:
           $tag = "v$version"
           $hash = (Get-Content "anvil-windows.zip.sha256.txt") -replace "SHA256 ", ""
           $expected = @("anvil-windows.zip", "Anvil-Setup.exe", "Anvil_${version}_x64-setup.exe", "Anvil_${version}_x64_en-US.msi")
-          $assets = Join-Path (Get-Location).Path "dist\\release-assets"
+          $assets = Join-Path (Get-Location).Path "dist\release-assets"
           $files = @()
           foreach ($name in $expected) {
             $path = Join-Path $assets $name
