@@ -44,7 +44,7 @@ jobs:
       - run: npm test
   release-windows:
     needs: test-windows
-    if: false
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: windows-latest
     timeout-minutes: 60
     permissions:
