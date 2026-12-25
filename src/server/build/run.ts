@@ -14,9 +14,36 @@ export interface RunOptions {
 }
 
 const ANSI = /\u001b\[[0-9;]*[A-Za-z]/g;
-
 export function stripAnsi(text: string): string {
   return text.replace(ANSI, "");
+}
+
+/**
+ * Builds the environment for a child command. CI markers are removed on purpose:
+ * the generated project's tests must run as a local run, so vitest is allowed to
+ * write new snapshot files on the first run (it refuses to do that when CI is set).
+ */
+function childEnv(extra?: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { ...process.env, ...extra, NO_COLOR: "1", FORCE_COLOR: "0" };
+  for (const key of [
+    "CI",
+    "CONTINUOUS_INTEGRATION",
+    "GITHUB_ACTIONS",
+    "GITLAB_CI",
+    "BUILDKITE",
+    "CIRCLECI",
+    "TRAVIS",
+    "JENKINS_URL",
+    "TEAMCITY_VERSION",
+    "TF_BUILD",
+    "BITBUCKET_COMMIT",
+    "CODEBUILD_BUILD_ARN",
+    "APPVEYOR",
+    "DRONE",
+  ]) {
+    delete env[key];
+  }
+  return env;
 }
 
 /**
@@ -32,8 +59,7 @@ export function runCommand(command: string, args: string[], options: RunOptions)
     try {
       child = spawn(command, isWindows ? args.map(quote) : args, {
         cwd: options.cwd,
-        // CI is removed on purpose: vitest must be allowed to write new snapshot files on the first run.
-        env: { ...process.env, ...options.env, NO_COLOR: "1", FORCE_COLOR: "0", CI: "" },
+        env: childEnv(options.env),
         shell: isWindows,
         stdio: ["ignore", "pipe", "pipe"],
         windowsHide: true,
