@@ -1,3 +1,18 @@
+/* v0.2.9 additions: Test this server panel, per-tool lines and details. */
+.test-panel{margin-bottom:14px}
+.test-panel[hidden]{display:none}
+.test-summary{font-size:13px;font-weight:600;line-height:1.5;color:var(--ink)}
+.test-summary.ok{color:var(--green)}
+.test-summary.warn{color:var(--amber)}
+.test-summary.bad{color:var(--red)}
+.test-tools{display:flex;flex-direction:column;gap:5px;margin:8px 0 2px}
+.test-tool-line{display:flex;align-items:flex-start;gap:7px;font-size:12px;line-height:1.5;color:var(--muted);overflow-wrap:anywhere}
+.test-tool-line.ok{color:var(--green)}
+.test-tool-line.bad{color:var(--red)}
+.test-tool-line.warn{color:var(--amber)}
+.test-mark{flex:none;width:14px;text-align:center;font-weight:700}
+.test-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:10px}
+.test-details{margin:8px 0 0;padding:9px 11px;border:1px solid var(--border);border-radius:7px;background:#07080a;color:var(--muted);font-size:10.5px;line-height:1.5;max-height:260px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}
 /* v0.2.8 additions: imported mark, import line and export message. */
 .m.imported{background:var(--accent-soft);color:var(--accent);border:1px solid rgba(110,231,200,.32)}
 .import-line{padding:9px 15px 0;margin-top:0}

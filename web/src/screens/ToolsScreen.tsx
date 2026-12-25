@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import type { InspectOutcome, McpTool, ServerExportResult, ServerMeta, UseResult, UseTarget } from "../api";
+import type { InspectOutcome, McpTool, ServerExportResult, ServerMeta, ServerTestResult, UseResult, UseTarget } from "../api";
 import { formatDuration, post } from "../api";
 import { CopyButton, Icon, JsonBlock, toolBadge } from "../highlight";
 import { AddToolControls } from "../AddToolControls";
@@ -93,6 +93,99 @@ export function UseServerPanel({ slug, open = true, target, result, busy, error,
   );
 }
 
+export interface TestServerResultViewProps {
+  result: ServerTestResult;
+  detailsOpen: boolean;
+  onToggleDetails: () => void;
+}
+
+/** Renders one test run. Raw server output is rendered only when detailsOpen is true. */
+export function TestServerResultView({ result, detailsOpen, onToggleDetails }: TestServerResultViewProps) {
+  const summaryClass = result.status === "failed" ? "bad" : result.needsKey > 0 || result.needsInput > 0 ? "warn" : "ok";
+  const envLine =
+    result.envKeys.length > 0
+      ? `Keys passed in the env block: ${result.envKeys.map((name) => `${name}=********`).join(", ")}.`
+      : result.missingKeys.length > 0
+        ? "No saved keys were passed in the env block."
+        : null;
+  const missingLine =
+    result.missingKeys.length > 0
+      ? result.missingKeys.length === 1
+        ? `Required key ${result.missingKeys[0]} is not saved.`
+        : `Required keys ${result.missingKeys.join(", ")} are not saved.`
+      : null;
+  return (
+    <>
+      {result.failureLine ? (
+        <div className="use-line bad" id="testFailure">{result.failureLine}</div>
+      ) : (
+        <>
+          <div className={`test-summary ${summaryClass}`} id="testSummary">{result.summary}</div>
+          {envLine ? <div className="use-line" id="testEnvLine">{envLine}</div> : null}
+          {missingLine ? <div className="use-line warn" id="testMissingLine">{missingLine}</div> : null}
+          {result.tools.length > 0 ? (
+            <div className="test-tools" id="testTools">
+              {result.tools.map((tool) => {
+                const mark = tool.status === "passed" ? "✓" : tool.status === "failed" ? "✗" : "–";
+                const cls = tool.status === "passed" ? "ok" : tool.status === "failed" ? "bad" : "warn";
+                return (
+                  <div key={tool.name} className={`test-tool-line ${cls}`} id={`test-tool-${tool.name}`}>
+                    <span className="test-mark" aria-hidden="true">{mark}</span>
+                    <span>{tool.line}</span>
+                  </div>
+                );
+              })}
+            </div>
+          ) : null}
+        </>
+      )}
+      <div className="test-actions">
+        <button className="btn sm ghost" id="showDetailsBtn" type="button" aria-expanded={detailsOpen} aria-controls="testDetails" onClick={onToggleDetails}>
+          {detailsOpen ? "Hide details" : "Show details"}
+        </button>
+        <CopyButton text={result.detailsText} label="Copy details" />
+        {!result.failureLine && result.tools.length > 0 ? <span className="small">Finished in {formatDuration(result.durationMs)}</span> : null}
+      </div>
+      {detailsOpen ? <pre className="test-details" id="testDetails">{result.detailsText}</pre> : null}
+    </>
+  );
+}
+
+export interface TestServerPanelProps {
+  slug: string;
+  open?: boolean;
+  testing: boolean;
+  result: ServerTestResult | null;
+  error: string | null;
+}
+
+export function TestServerPanel({ slug, open = true, testing, result, error }: TestServerPanelProps) {
+  const [detailsOpen, setDetailsOpen] = useState(false);
+  useEffect(() => {
+    setDetailsOpen(false);
+  }, [result, slug]);
+  return (
+    <div className={`test-panel${open ? " open" : ""}`} id="testPanel" hidden={!open}>
+      <div className="card">
+        <div className="card-h">
+          <Icon name="play" />
+          Test this server
+          <span className="sub">{slug}</span>
+        </div>
+        <div className="card-b">
+          <p className="use-lead">Anvil starts the built server the same way Claude Desktop or Cursor does, performs the MCP handshake and calls each tool with a sample input. Keys go in the env block and are masked here.</p>
+          {testing ? <div className="use-line" id="testRunning">Starting the server over stdio in its folder…</div> : null}
+          {error ? <div className="use-line bad" id="testError">{error}</div> : null}
+          {!testing && result ? (
+            <TestServerResultView result={result} detailsOpen={detailsOpen} onToggleDetails={() => setDetailsOpen((open) => !open)} />
+          ) : null}
+          {!testing && !result && !error ? <div className="use-placeholder" id="testPlaceholder">Press Test this server to start it the way a client does.</div> : null}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export interface TryToolResultView extends InspectOutcome {
   tool?: string;
 }
@@ -174,6 +267,10 @@ export function ToolsScreen({ meta, tools, loading, error, onGo }: ToolsScreenPr
   const [useError, setUseError] = useState<string | null>(null);
   const [exporting, setExporting] = useState(false);
   const [exportMsg, setExportMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [testOpen, setTestOpen] = useState(false);
+  const [testing, setTesting] = useState(false);
+  const [testResult, setTestResult] = useState<ServerTestResult | null>(null);
+  const [testError, setTestError] = useState<string | null>(null);
 
   useEffect(() => {
     setSelectedName((previous) => (tools.some((tool) => tool.name === previous) ? previous : (tools[0]?.name ?? null)));
@@ -187,6 +284,10 @@ export function ToolsScreen({ meta, tools, loading, error, onGo }: ToolsScreenPr
     setUseBusy(null);
     setExporting(false);
     setExportMsg(null);
+    setTestOpen(false);
+    setTesting(false);
+    setTestResult(null);
+    setTestError(null);
   }, [meta?.slug]);
 
   const filtered = useMemo(() => {
@@ -239,6 +340,22 @@ export function ToolsScreen({ meta, tools, loading, error, onGo }: ToolsScreenPr
       setExportMsg({ ok: false, text: caught instanceof Error ? caught.message : "The server could not be exported." });
     } finally {
       setExporting(false);
+    }
+  };
+
+  const runServerTest = async () => {
+    if (!meta || testing) return;
+    setTesting(true);
+    setTestError(null);
+    setTestResult(null);
+    setTestOpen(true);
+    try {
+      const result = await post<ServerTestResult>(`/api/servers/${meta.slug}/test`, {});
+      setTestResult(result);
+    } catch (caught) {
+      setTestError(caught instanceof Error ? caught.message : "The server could not be tested.");
+    } finally {
+      setTesting(false);
     }
   };
 
@@ -300,6 +417,10 @@ export function ToolsScreen({ meta, tools, loading, error, onGo }: ToolsScreenPr
     <section className="screen" id="scr-tools">
       <div className="tools-bar">
         <AddToolControls slug={meta.slug} />
+        <button className="btn sm" id="testServerBtn" type="button" onClick={() => void runServerTest()} disabled={testing}>
+          <Icon name="play" />
+          {testing ? "Testing…" : "Test this server"}
+        </button>
         <button className="btn sm" id="useServerBtn" type="button" aria-expanded={useOpen} aria-controls="usePanel" onClick={() => setUseOpen((open) => !open)}>
           <Icon name="plug" />
           {useOpen ? "Close" : "Use this server"}
@@ -314,6 +435,7 @@ export function ToolsScreen({ meta, tools, loading, error, onGo }: ToolsScreenPr
           {exportMsg.text}
         </div>
       ) : null}
+      <TestServerPanel slug={meta.slug} open={testOpen} testing={testing} result={testResult} error={testError} />
       <UseServerPanel
         slug={meta.slug}
         open={useOpen}

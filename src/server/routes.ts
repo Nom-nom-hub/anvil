@@ -15,6 +15,7 @@ import { deleteServer, getServer, listServers, resolveProjectDir, updateServerAf
 import { PROVIDER_DEFS } from "./providers/index.js";
 import type { ProviderId } from "./providers/types.js";
 import { exportServer, importServerZip } from "./server-transfer.js";
+import { testServer } from "./server-test.js";
 import { buildConnect, buildZip, dockerAvailable, dockerBuildImage, npmPack, releaseChecks } from "./ship.js";
 import { checkForUpdate, updateManager } from "./update.js";
 import { guardUntrusted } from "./untrusted.js";
@@ -336,6 +337,18 @@ async function handleApi(req: IncomingMessage, res: ServerResponse, url: URL): P
         untrusted: guarded.untrusted,
         calledAt: new Date().toISOString(),
       });
+    }
+    return;
+  }
+
+  // Test this server: start the built server the same way a client does and call each tool.
+  if (method === "POST" && action === "test" && extra === "") {
+    getServer(slug);
+    await readJsonBody(req);
+    try {
+      sendJson(res, 200, await testServer(slug));
+    } catch (error) {
+      throw new HttpError(400, error instanceof Error ? error.message : "The server could not be tested.");
     }
     return;
   }

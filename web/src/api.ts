@@ -166,6 +166,42 @@ export interface ServerImportResult {
   meta: ServerMeta;
 }
 
+export type ServerTestToolStatus = "passed" | "failed" | "needs-key" | "needs-input";
+
+export interface ServerTestToolResult {
+  name: string;
+  status: ServerTestToolStatus;
+  line: string;
+  reason: string;
+  durationMs: number;
+  inputSource: "example" | "schema" | null;
+  input: Record<string, unknown> | null;
+  missingKey?: string;
+  missingInput?: string[];
+}
+
+export interface ServerTestResult {
+  slug: string;
+  status: "passed" | "failed";
+  summary: string;
+  total: number;
+  answered: number;
+  passed: number;
+  failed: number;
+  needsKey: number;
+  needsInput: number;
+  handshake: "ok" | "failed" | "timeout";
+  timedOut: boolean;
+  failureLine: string | null;
+  tools: ServerTestToolResult[];
+  command: { command: string; args: string[]; cwd: string };
+  env: Record<string, string>;
+  envKeys: string[];
+  missingKeys: string[];
+  detailsText: string;
+  durationMs: number;
+}
+
 export type StepKey = "spec" | "implementation" | "tests" | "security" | "docs";
 export type StepStatus = "pending" | "running" | "done" | "failed" | "skipped";
 
