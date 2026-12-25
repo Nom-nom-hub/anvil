@@ -29,6 +29,11 @@ function writeFile(file: string, text = "x"): void {
   fs.writeFileSync(file, text, "utf8");
 }
 
+/** Real path of a folder: on Windows the temp path may use an 8.3 short name (RUNNER~1). */
+function realDir(dir: string): string {
+  return fs.realpathSync.native(dir);
+}
+
 /** Fake bundled layout: <root>/server/dist-server/server/build/templates.js; returns its file URL. */
 function fakeServerModule(root: string): string {
   const moduleFile = path.join(root, "server", "dist-server", "server", "build", "templates.js");
@@ -61,11 +66,13 @@ describe("project template resolution", () => {
     const href = fakeServerModule(root);
     writeFile(path.join(root, "server", "templates", "example-tool.ts"));
     writeFile(path.join(root, "server", "templates", "project", "vitest.config.ts"));
-    expect(resolveTemplatesDir(href)).toBe(path.join(root, "server", "templates"));
+    // The resolver returns the real path, so compare with the real path of the temp folder.
+    const expected = realDir(path.join(root, "server", "templates"));
+    expect(resolveTemplatesDir(href)).toBe(expected);
     expect(readTemplateFile(path.join("project", "vitest.config.ts"), href)).toBe("x");
     const health = templatesHealth(href);
     expect(health.ok).toBe(true);
-    expect(health.path).toBe(path.join(root, "server", "templates"));
+    expect(health.path).toBe(expected);
     expect(health.files).toBe(2);
     expect(health.missing).toEqual([]);
   });
