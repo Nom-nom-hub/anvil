@@ -136,7 +136,19 @@ try {
   Write-Host "Backend stopped when the window closed."
   Write-Host "LAUNCH CHECK PASSED: Anvil.exe opened a window, the backend on port $port answered {""ok"":true}, the window went to the local app, and the app closed cleanly."
 } catch {
+  $message = $_.Exception.Message
   Stop-Leftovers
-  Write-Host "LAUNCH CHECK FAILED: $($_.Exception.Message)"
+  $logTail = "(no log file at $log)"
+  try {
+    if (Test-Path $log) {
+      $lines = Get-Content $log -Tail 30 -ErrorAction SilentlyContinue
+      $logTail = ($lines -join " / ") -replace "\r?\n", " / "
+      if ($logTail.Length -gt 1800) { $logTail = "..." + $logTail.Substring($logTail.Length - 1800) }
+    }
+  } catch { }
+  Write-Host "LAUNCH CHECK FAILED: $message"
+  if (Test-Path $log) { Write-Host "--- backend.log (last 30 lines) ---"; Get-Content $log -Tail 30 }
+  $annotation = "$message Last log lines: $logTail" -replace "\r?\n", " / "
+  Write-Host "::error title=Windows launch check::$annotation"
   exit 1
 }
