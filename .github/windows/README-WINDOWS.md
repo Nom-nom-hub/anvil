@@ -1,26 +1,35 @@
-# Anvil for Windows (v0.2.2)
+# Anvil for Windows (v0.2.3)
 
 Anvil is a local desktop app that builds and verifies MCP servers with your own model API.
 Nothing is sent anywhere except the model provider you choose.
 
-## What is in this zip
+## Download
+
+You do not need this zip to install Anvil. The release has the installers as separate files:
 
 | File | What it is |
 | --- | --- |
-| `Anvil_0.2.2_x64-setup.exe` | NSIS installer for Windows 10 and Windows 11 (x64). Installs for the current user and adds a Start menu entry. |
-| `Anvil_0.2.2_x64_en-US.msi` | MSI package for the same app, for managed or scripted installs. |
-| `portable/Anvil.exe` + `portable/server/` | Portable copy. Keep the `server` folder next to `Anvil.exe` and run `Anvil.exe`. |
+| `Anvil-Setup.exe` | The Windows installer under a stable name. Same file as `Anvil_0.2.3_x64-setup.exe`. |
+| `Anvil_0.2.3_x64-setup.exe` | NSIS installer for Windows 10 and Windows 11 (x64). Installs for the current user and adds a Start menu entry. |
+| `Anvil_0.2.3_x64_en-US.msi` | MSI package for the same app, for managed or scripted installs. |
+| `anvil-windows.zip` | The NSIS installer, the MSI, a portable copy and this README. |
+
+The portable copy is `portable/Anvil.exe` plus `portable/server/`. Keep the `server` folder next to
+`Anvil.exe` and run `Anvil.exe`. The `server` folder includes `templates`, which Anvil needs to
+create a new server project.
 
 The build is unsigned. Windows SmartScreen may show "Windows protected your PC" the first time:
 choose **More info**, then **Run anyway**.
 
 ## Install and run
 
-1. Run `Anvil_0.2.2_x64-setup.exe` and follow the installer.
+1. Run `Anvil-Setup.exe` (or `Anvil_0.2.3_x64-setup.exe`) and follow the installer.
 2. Open **Anvil** from the Start menu.
-3. A dark "Starting Anvil…" screen appears at once. The window then opens the app by itself.
-   It only opens the app after the local server has answered. On a slow first start this can
-   take a while; the screen shows how long it has waited.
+3. The window opens maximized, with the normal Windows title bar and no sidebar. A dark
+   "Starting Anvil…" screen appears at once. The window then opens the app with one toolbar row
+   at the top (plain-text tabs and the engine status). It only opens the app after the local
+   server has answered and reported that its project template files are present. On a slow first
+   start this can take a while; the screen shows how long it has waited.
 4. If the server cannot start, the window says what happened in one sentence, shows the path of
    the log file (`%USERPROFILE%\Anvil\logs\backend.log`), and offers **Retry** and **Quit**.
    Press **Retry** after fixing the cause, or open the log file and check the last lines.
@@ -35,6 +44,14 @@ To remove a server, open **Servers**, press **Delete** on its row, and confirm. 
 
 The app needs the WebView2 runtime. Windows 11 already has it. On Windows 10 the installer
 downloads it if it is missing.
+
+## What changed in v0.2.3
+
+- The installed app now ships `templates` inside its `server` folder (portable copy, NSIS install and MSI). The server finds its template files from its own code path, never from the working folder or the exe folder. This fixes the "ENOENT ... templates\project\vitest.config.ts" build failure in v0.2.2.
+- `/api/health` reports `templates: { ok, path, files, missing }`. The app and the Windows check both require `templates.ok=true` before the app opens.
+- The fake in-app title bar and the website-style left sidebar are gone. The real Windows title bar is the only one, one compact toolbar row holds the six plain-text tabs and the engine status, and the window opens maximized. The real title follows the page ("Anvil — new server", "Anvil — servers", and so on).
+- If a build fails for a local reason, the feed and the error panel show one plain sentence, for example "Anvil could not start the project template. A file it needs is missing from the install. Reinstall Anvil." The file path stays in the log file (`%USERPROFILE%\Anvil\logs\backend.log`). Model and API errors are still shown as they are.
+- The release has the installers as separate files (`Anvil-Setup.exe`, `Anvil_0.2.3_x64-setup.exe`, `Anvil_0.2.3_x64_en-US.msi`), so you do not need to unpack the zip.
 
 ## Where your data is
 

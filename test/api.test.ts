@@ -77,7 +77,16 @@ afterAll(async () => {
 
 describe("HTTP API", () => {
   it("answers health and reports an empty local state", async () => {
-    expect((await getJson("/api/health")).body).toEqual({ ok: true });
+    const health = (await getJson("/api/health")).body as {
+      ok: boolean;
+      templates: { ok: boolean; path: string; files: number; missing: string[] };
+    };
+    expect(health.ok).toBe(true);
+    expect(health.templates.ok).toBe(true);
+    expect(health.templates.files).toBeGreaterThanOrEqual(19);
+    expect(health.templates.missing).toEqual([]);
+    expect(health.templates.path).toContain("templates");
+    expect(health.templates.path).not.toContain("dist-server");
     const state = await getJson<{ config: { configured: boolean }; servers: unknown[]; anvilHome: string; steps: unknown[] }>("/api/state");
     expect(state.status).toBe(200);
     expect(state.body.config.configured).toBe(false);
