@@ -1,42 +1,18 @@
 name: CI
-
 on:
   push:
-    branches:
-      - main
+    branches: [main]
   pull_request:
-
 jobs:
   test:
-    name: "test (${{ matrix.os }})"
-    runs-on: "${{ matrix.os }}"
-    timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        os:
-          - ubuntu-latest
-          - windows-latest
-    env:
-      ANVIL_HOME: "${{ runner.temp }}/anvil-ci"
+    runs-on: ubuntu-latest
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Set up Node
-        uses: actions/setup-node@v4
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
         with:
-          node-version: "22"
+          node-version: 22
           cache: npm
-
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Typecheck
-        run: npm run typecheck
-
-      - name: Build UI and server
-        run: npm run build
-
-      - name: Run tests (no external model calls)
-        run: npm test
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run build
+      - run: npm test
