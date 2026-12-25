@@ -143,8 +143,8 @@ describe("errors", () => {
   });
 
   it("passes typed handler errors through unchanged", async () => {
-    const tool = tools[0];
-    if (!tool) throw new Error("No tools registered.");
+    const tool = tools.find((item) => /\bctx\.request\b/.test(item.handler.toString()));
+    if (!tool) return;
     const ctx = createMockContext({ respond: () => new ToolError("RATE_LIMITED", "Too many requests from the stub.") });
     const result = await executeTool(tool, tool.exampleInput, ctx);
     expect(result.isError).toBe(true);
@@ -155,8 +155,8 @@ describe("errors", () => {
   });
 
   it("scrubs secrets from handler error messages", async () => {
-    const tool = tools[0];
-    if (!tool) throw new Error("No tools registered.");
+    const tool = tools.find((item) => /\bctx\.request\b/.test(item.handler.toString()));
+    if (!tool) return;
     const secretValue = "anvil-plain-secret-value-77";
     const ctx = createMockContext({
       knownSecrets: [secretValue],

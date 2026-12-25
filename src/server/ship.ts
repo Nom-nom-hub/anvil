@@ -17,7 +17,8 @@ export interface ConnectSnippets {
 export function buildConnect(slug: string, meta: ServerMeta, dir: string): ConnectSnippets {
   const entry = builtEntry(dir);
   const env: Record<string, string> = {};
-  if (meta.secretName) env[meta.secretName] = `<your ${meta.spec.api.name || "API"} key>`;
+  const localOnly = meta.spec.api.baseUrl === "https://local.invalid";
+  if (meta.secretName && !localOnly) env[meta.secretName] = `<your ${meta.spec.api.name || "API"} key>`;
   const claude = {
     mcpServers: {
       [slug]: {
@@ -29,7 +30,7 @@ export function buildConnect(slug: string, meta: ServerMeta, dir: string): Conne
   };
   const cursor = { mcpServers: { [slug]: { url: "http://127.0.0.1:8787/mcp" } } };
   const vscode = { servers: { [slug]: { type: "http", url: "http://127.0.0.1:8787/mcp" } } };
-  const note = meta.secretName
+  const note = meta.secretName && !localOnly
     ? `Claude Desktop starts the server with the absolute path to dist/server.js. Set ${meta.secretName} in the OS keychain with "npm run set-secret -- ${meta.secretName}" or replace the placeholder in env. Cursor and VS Code use streamable HTTP: run "npm run start:http" in the project folder first.`
     : `Claude Desktop starts the server with the absolute path to dist/server.js. Cursor and VS Code use streamable HTTP: run "npm run start:http" in the project folder first.`;
   return { claude, cursor, vscode, note };
