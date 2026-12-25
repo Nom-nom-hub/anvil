@@ -1,6 +1,8 @@
 import { useEffect, useRef } from "react";
 import type { BuildMetrics, BuildStepState, FeedItem, PublicConfig } from "../api";
 import { formatDuration } from "../api";
+import { buildStatusLine } from "../build-status";
+import { Dropdown } from "../Dropdown";
 import { Icon } from "../highlight";
 import { FileTree } from "../tree";
 
@@ -41,15 +43,6 @@ const KIND_TAG: Record<Exclude<FeedItem["kind"], "log">, string> = {
   error: "FAIL",
 };
 
-const PRODUCTION_CHECKS = [
-  "Strict JSON schemas on every input and output.",
-  "Tool annotations: read-only, destructive and idempotent hints.",
-  "Typed errors and retries with backoff, plus rate-limit handling.",
-  "Secrets in the OS keychain, never in prompts or logs.",
-  "Injection and SSRF tests, secret redaction in every result.",
-  "Official MCP SDK with stdio and streamable HTTP transports.",
-];
-
 export interface BuildScreenProps {
   config: PublicConfig | null;
   brief: string;
@@ -67,12 +60,41 @@ export interface BuildScreenProps {
   files: string[];
   rootName: string;
   error: string | null;
+  modelOptions: string[];
+  modelsLoading: boolean;
+  modelSaving: boolean;
+  modelError: string | null;
+  onPickModel: (model: string) => void;
   onBuild: () => void;
   onGo: (screen: "connect" | "tools" | "ship") => void;
 }
 
 export function BuildScreen(props: BuildScreenProps) {
-  const { config, brief, setBrief, securityReview, setSecurityReview, steps, feed, metrics, status, building, startedAt, endedAt, now, files, rootName, error, onBuild, onGo } = props;
+  const {
+    config,
+    brief,
+    setBrief,
+    securityReview,
+    setSecurityReview,
+    steps,
+    feed,
+    metrics,
+    status,
+    building,
+    startedAt,
+    endedAt,
+    now,
+    files,
+    rootName,
+    error,
+    modelOptions,
+    modelsLoading,
+    modelSaving,
+    modelError,
+    onPickModel,
+    onBuild,
+    onGo,
+  } = props;
   const logRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -97,6 +119,8 @@ export function BuildScreen(props: BuildScreenProps) {
   const connected = Boolean(config?.configured);
   const pipeSub = status === "idle" ? "idle" : status === "running" ? "running" : `${status === "failed" ? "failed" : "finished"}${startedAt ? ` · ${formatDuration((endedAt ?? now) - startedAt)}` : ""}`;
   const testPill = metrics.testsTotal > 0 ? `${metrics.testsPassed} / ${metrics.testsTotal}` : "–";
+  // One line above the log: what is happening right now.
+  const statusLine = buildStatusLine({ status, building, steps, feed });
 
   return (
     <section className="screen" id="scr-build">
@@ -117,7 +141,7 @@ export function BuildScreen(props: BuildScreenProps) {
                   onBuild();
                 }
               }}
-              placeholder={'Connect to the Stripe API so an assistant can list customers, read invoices and create payment links. Read-only except payment links. Use our sandbox key and keep it in the OS keychain.'}
+              placeholder={'Connect to the Stripe API so an assistant can list customers, read invoices and create payment links. Read-only except payment links. Use your sandbox key and keep it in the OS keychain.'}
             />
             <div className="chips-label">Examples</div>
             <div className="chips">
@@ -131,8 +155,16 @@ export function BuildScreen(props: BuildScreenProps) {
             <div className="model-row">
               <div className={`logo${connected && config?.lastTest?.ok ? " ok" : ""}`}>{connected ? (config?.label ?? "M").slice(0, 1) : "?"}</div>
               {connected ? (
-                <div>
-                  <b>{config?.model}</b>
+                <div className="model-pick">
+                  <Dropdown
+                    id="buildModel"
+                    value={config?.model ?? ""}
+                    options={modelOptions.map((name) => ({ value: name, label: name }))}
+                    onChange={onPickModel}
+                    disabled={modelSaving}
+                    ariaLabel="Builder model"
+                    emptyText={modelsLoading ? "Looking for models…" : "No models found — open Model API"}
+                  />
                   <span>
                     {config?.label} · {config?.lastTest?.ok ? "connected" : "not tested yet"} · tool use on
                   </span>
@@ -147,6 +179,11 @@ export function BuildScreen(props: BuildScreenProps) {
                 {connected ? "Change" : "Set up"}
               </button>
             </div>
+            {modelError ? (
+              <div className="field-note warn" style={{ marginTop: 6 }}>
+                {modelError}
+              </div>
+            ) : null}
             <div className="opts">
               <div className="opt fixed" title="Always included">
                 <b>TypeScript</b>
@@ -173,27 +210,10 @@ export function BuildScreen(props: BuildScreenProps) {
         </div>
 
         <div>
-          <div className="card">
-            <div className="card-h">
-              <Icon name="shield" />
-              Build pipeline
-              <span className="sub">{pipeSub}</span>
-            </div>
-            <div className="card-b" style={{ padding: "8px 15px" }}>
-              <div className="steps" id="steps">
-                {steps.map((step, index) => {
-                  const cls = step.status === "running" ? "run" : step.status === "pending" ? "" : step.status;
-                  const time = step.status === "pending" ? "–" : step.status === "skipped" ? "skipped" : step.startedAt ? formatDuration((step.endedAt ?? now) - step.startedAt) : "–";
-                  return (
-                    <div key={step.key} className={`step ${cls}`} data-s>
-                      <span className="mark">{step.status === "done" ? "✓" : step.status === "failed" ? "!" : index + 1}</span>
-                      {step.label}
-                      <span className="t">{time}</span>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
+          <div className="build-status" id="buildStatus" role="status" aria-live="polite">
+            <span className={`build-dot ${status === "running" ? "run" : status}`} aria-hidden="true" />
+            <span className="build-status-text">{statusLine}</span>
+            <span className="build-status-sub">{pipeSub}</span>
           </div>
           <div className="term">
             <div className="term-h">
@@ -264,7 +284,7 @@ export function BuildScreen(props: BuildScreenProps) {
         </div>
       </div>
 
-      <div className="twocol">
+      <div className="twocol one">
         <div className="card">
           <div className="card-h">
             <Icon name="server" />
@@ -281,20 +301,6 @@ export function BuildScreen(props: BuildScreenProps) {
                   : "No project yet. Describe your server and press Build. Files are written to your Anvil folder and shown here as soon as the build finishes."}
               </div>
             )}
-          </div>
-        </div>
-        <div className="card">
-          <div className="card-h">
-            <Icon name="check" />
-            What "production" adds
-          </div>
-          <div className="card-b checks">
-            {PRODUCTION_CHECKS.map((line) => (
-              <div key={line}>
-                <Icon name="check" />
-                {line}
-              </div>
-            ))}
           </div>
         </div>
       </div>

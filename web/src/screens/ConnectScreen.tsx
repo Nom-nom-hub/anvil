@@ -1,11 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ProviderId, PublicConfig } from "../api";
 import { api, post } from "../api";
+import { Dropdown, ModelPicker } from "../Dropdown";
 import { Icon } from "../highlight";
+import { formatBytes, updatePercent, type Updater } from "../updater";
 
 export interface ConnectScreenProps {
   config: PublicConfig;
   onConfigChange: (config: PublicConfig) => void;
+  updater: Updater;
 }
 
 interface TestOutcome {
@@ -14,7 +17,7 @@ interface TestOutcome {
   detail: string;
 }
 
-export function ConnectScreen({ config, onConfigChange }: ConnectScreenProps) {
+export function ConnectScreen({ config, onConfigChange, updater }: ConnectScreenProps) {
   const defs = config.providers;
   const initialProvider: ProviderId = config.provider ?? "ollama-local";
   const initialDef = defs.find((def) => def.id === initialProvider) ?? defs[0];
@@ -71,6 +74,23 @@ export function ConnectScreen({ config, onConfigChange }: ConnectScreenProps) {
     void loadModels(id, nextBase);
   };
 
+  // Picking a model saves it right away when the provider already has its key, so the
+  // choice is still there after a restart and the next build uses it. Without a saved
+  // key the pick stays in the field and "Save & use" stores it together with the key.
+  const pickModel = (nextModel: string) => {
+    setModel(nextModel);
+    if (!nextModel.trim()) return;
+    if (def.requiresKey && !(savedHere && config.hasKey)) return;
+    setFormError(null);
+    void post<PublicConfig>("/api/config", { provider: providerId, baseUrl, model: nextModel.trim() })
+      .then((saved) => {
+        onConfigChange(saved);
+      })
+      .catch((error: unknown) => {
+        setFormError(error instanceof Error ? error.message : "Could not save the model.");
+      });
+  };
+
   const save = async () => {
     if (saving || testing) return;
     setFormError(null);
@@ -107,7 +127,7 @@ export function ConnectScreen({ config, onConfigChange }: ConnectScreenProps) {
       const key = keyOverride ?? (apiKey.trim() || undefined);
       const result = await post<TestOutcome>("/api/provider/test", { provider: providerId, baseUrl, model: model.trim(), apiKey: key });
       setTestResult(result);
-      // The backend records the last test when it matches the saved config; refresh the sidebar chip.
+      // The backend records the last test when it matches the saved config; refresh the toolbar status.
       try {
         onConfigChange(await api<PublicConfig>("/api/config"));
       } catch {
@@ -140,6 +160,21 @@ export function ConnectScreen({ config, onConfigChange }: ConnectScreenProps) {
       ? "Your key is stored in the OS keychain (Windows Credential Manager on Windows, Keychain on macOS, Secret Service on Linux)."
       : "No OS keychain is reachable on this machine, so your key is stored in a private local file (~/Anvil/secrets.json, owner-only permissions). On Windows it goes to the Windows keychain.";
 
+  // Update status shown in the Updates card.
+  const info = updater.info;
+  const ustatus = updater.status;
+  let updateLine = "";
+  if (ustatus?.state === "downloading") {
+    updateLine = `Downloading Anvil ${ustatus.version ?? info?.latest ?? ""}… ${updatePercent(ustatus)}%`;
+  } else if (ustatus?.state === "installing") {
+    updateLine = `Installing Anvil ${ustatus.version ?? info?.latest ?? ""}… Anvil closes and reopens when it is done.`;
+  } else if (ustatus?.state === "error") {
+    updateLine = ustatus.error ?? "The update could not be downloaded.";
+  } else if (info?.ok && info.available) {
+    updateLine = `Anvil ${info.latest} is ready${info.size ? ` (${formatBytes(info.size)})` : ""}.`;
+  }
+  const updateText = updater.checkMessage ?? updateLine;
+
   return (
     <section className="screen" id="scr-connect">
       <div className="card">
@@ -149,13 +184,15 @@ export function ConnectScreen({ config, onConfigChange }: ConnectScreenProps) {
           <span className="sub">your key, stored on this machine</span>
         </div>
         <div className="card-b">
-          <div className="prov" id="provs">
-            {defs.map((item) => (
-              <button key={item.id} type="button" className={item.id === providerId ? "on" : ""} onClick={() => selectProvider(item.id)}>
-                <b>{item.label}</b>
-                {item.short}
-              </button>
-            ))}
+          <div style={{ marginBottom: 12 }}>
+            <label className="label" htmlFor="provider">Provider</label>
+            <Dropdown
+              id="provider"
+              value={providerId}
+              options={defs.map((item) => ({ value: item.id, label: item.label, hint: item.short }))}
+              onChange={(next) => selectProvider(next as ProviderId)}
+              ariaLabel="Provider"
+            />
           </div>
           <div className="frow">
             <div>
@@ -185,12 +222,15 @@ export function ConnectScreen({ config, onConfigChange }: ConnectScreenProps) {
             <div>
               <label className="label" htmlFor="model">Builder model</label>
               <div className="input-row">
-                <input id="model" type="text" list="model-options" spellCheck={false} value={model} onChange={(event) => setModel(event.target.value)} placeholder={def.modelPlaceholder} />
-                <datalist id="model-options">
-                  {models.map((name) => (
-                    <option key={name} value={name} />
-                  ))}
-                </datalist>
+                <ModelPicker
+                  id="model"
+                  value={model}
+                  options={models}
+                  onType={setModel}
+                  onPick={pickModel}
+                  placeholder={def.modelPlaceholder}
+                  emptyText={modelsLoading ? "Looking for models…" : modelsError ? "No models found — type a name" : "No models found"}
+                />
                 <button className="btn sm" type="button" onClick={() => void loadModels(providerId, baseUrl)} disabled={modelsLoading}>
                   {modelsLoading ? "Checking…" : "Refresh"}
                 </button>
@@ -199,7 +239,7 @@ export function ConnectScreen({ config, onConfigChange }: ConnectScreenProps) {
                 {modelsLoading
                   ? "Looking for models…"
                   : models.length > 0
-                    ? `${models.length} model${models.length === 1 ? "" : "s"} found — pick one or type your own.`
+                    ? `${models.length} model${models.length === 1 ? "" : "s"} found — pick one from the list or type your own.`
                     : modelsError
                       ? `Auto-detect: ${modelsError}`
                       : "Type the model name."}
@@ -241,6 +281,36 @@ export function ConnectScreen({ config, onConfigChange }: ConnectScreenProps) {
             <div>
               {storageText} It is sent only to the provider you pick. Anvil has no account and no cloud of its own. Keys are never logged and never written to the project files.
             </div>
+          </div>
+        </div>
+      </div>
+
+      <div className="card" id="updateCard" style={{ marginTop: 14 }}>
+        <div className="card-h">
+          <Icon name="box" />
+          Updates
+          <span className="sub">Anvil {updater.current ?? "…"}</span>
+        </div>
+        <div className="card-b">
+          <div className="inline">
+            <button className="btn sm" id="checkUpdates" type="button" onClick={() => void updater.check(true)} disabled={updater.checking}>
+              {updater.checking ? "Checking…" : "Check for updates"}
+            </button>
+            {info?.ok && info.available && !ustatus ? (
+              <button className="btn pri sm" id="cardUpdate" type="button" onClick={() => void updater.startUpdate()}>
+                Update to {info.latest}
+              </button>
+            ) : null}
+            {ustatus?.state === "downloading" ? (
+              <button className="btn sm" type="button" onClick={() => void updater.cancelUpdate()}>
+                Cancel
+              </button>
+            ) : null}
+            {updateText ? (
+              <span className="field-note" id="updateNote" style={{ marginTop: 0 }}>
+                {updateText}
+              </span>
+            ) : null}
           </div>
         </div>
       </div>
