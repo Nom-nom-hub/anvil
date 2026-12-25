@@ -4,12 +4,13 @@ import { api, del, post } from "./api";
 import { formatBytes, updatePercent, useUpdater } from "./updater";
 import { BuildScreen } from "./screens/BuildScreen";
 import { ConnectScreen } from "./screens/ConnectScreen";
+import { DoesScreen } from "./screens/DoesScreen";
 import { ServersScreen } from "./screens/ServersScreen";
 import { ShipScreen } from "./screens/ShipScreen";
 import { TestsScreen } from "./screens/TestsScreen";
 import { ToolsScreen } from "./screens/ToolsScreen";
 
-type Screen = "build" | "servers" | "tools" | "tests" | "ship" | "connect";
+type Screen = "build" | "servers" | "tools" | "tests" | "ship" | "connect" | "does";
 
 const TITLES: Record<Screen, string> = {
   build: "New server",
@@ -18,6 +19,7 @@ const TITLES: Record<Screen, string> = {
   tests: "Inspector & tests",
   ship: "Package",
   connect: "Model API",
+  does: "What this build does",
 };
 
 // The only navigation in the app: one plain-text tab row in the top toolbar.
@@ -28,6 +30,7 @@ const TABS: Array<{ target: Screen; label: string }> = [
   { target: "tests", label: "Inspector & tests" },
   { target: "ship", label: "Package" },
   { target: "connect", label: "Model API" },
+  { target: "does", label: "What this build does" },
 ];
 
 // Real OS window title for each screen. The app draws no title bar of its own.
@@ -38,6 +41,7 @@ const WINDOW_TITLES: Record<Screen, string> = {
   tests: "Anvil — inspector & tests",
   ship: "Anvil — package",
   connect: "Anvil — model API",
+  does: "Anvil — what this build does",
 };
 
 const STEP_DEFS: Array<{ key: BuildStepState["key"]; label: string }> = [
@@ -545,6 +549,8 @@ export function App() {
                 </div>
               </div>
             ) : null}
+
+            {screen === "does" ? <DoesScreen /> : null}
           </div>
         </main>
       </div>
