@@ -219,7 +219,7 @@ describe("Export and import a server", () => {
 
     const importedDir = path.join(serversRoot, `${SLUG}-2`);
     expect(fs.existsSync(path.join(importedDir, "src", "tools", `${TOOL_NAME}.ts`))).toBe(true);
-    expect(fs.readFileSync(path.join(importedDir, "src", "tools", `${TOOL_NAME}.ts"), "utf8")).toBe(TOOL_SOURCE);
+    expect(fs.readFileSync(path.join(importedDir, "src", "tools", `${TOOL_NAME}.ts`), "utf8")).toBe(TOOL_SOURCE);
     expect(fs.existsSync(path.join(importedDir, "server.json"))).toBe(true);
     expect(fs.existsSync(path.join(importedDir, "dist", "server.js"))).toBe(true);
     expect(fs.existsSync(path.join(importedDir, ".anvil", "meta.json"))).toBe(true);
