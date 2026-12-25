@@ -1,0 +1,15 @@
+/* v0.3.0 additions: plain "What this build does" claims page. */
+.does-card{max-width:960px}
+.does-lead{margin:0 0 18px;color:var(--muted);font-size:13px;max-width:760px}
+.does-group{margin:0 0 20px}
+.does-group:last-child{margin-bottom:0}
+.does-group h3{margin:0 0 6px;padding-bottom:7px;border-bottom:1px solid var(--border);font-size:12px;font-weight:600;letter-spacing:.02em;color:var(--muted)}
+.does-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column}
+.does-claim{padding:9px 0;border-bottom:1px solid rgba(29,33,38,.7)}
+.does-claim:last-child{border-bottom:0}
+.does-head{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}
+.does-title{font-size:13px;font-weight:600;color:var(--ink)}
+.does-label{font-size:10.5px;font-weight:600;letter-spacing:.02em;padding:1px 7px;border-radius:3px;border:1px solid var(--border2);white-space:nowrap}
+.does-label.ok{color:var(--green);background:var(--green-soft);border-color:rgba(74,222,128,.3)}
+.does-label.not-yet{color:var(--amber);background:var(--amber-soft);border-color:rgba(245,181,68,.3)}
+.does-claim p{margin:4px 0 0;color:var(--muted);font-size:12.5px;line-height:1.5;max-width:840px}

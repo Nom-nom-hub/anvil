@@ -163,12 +163,10 @@ jobs:
           - ``Anvil_${version}_x64_en-US.msi`` - MSI package for managed or scripted installs.
           - ``anvil-windows.zip`` - the installer, the MSI, a portable folder (``Anvil.exe`` plus its ``server`` folder) and ``README.md`` with install steps.
 
-          Changes in this build (v0.2.9):
-          - "Test this server" on a built server's Tools page starts the built server the same way Claude Desktop or Cursor does: the real start command and env block, over stdio, in the server's folder. It performs the MCP handshake, asks for the tool list and calls each tool with its stored example input (or the smallest input its schema allows).
-          - A short summary sits at the top, such as "5 tools, 4 answered, 1 needs a key", with one line per tool and a check or cross plus one plain reason. A tool that needs a key not saved, or an input the owner must give, is skipped with a plain reason.
-          - If the server stops on start or fails the handshake, one plain line names what the server printed. Raw server output stays behind "Show details", with a "Copy details" button next to it.
-          - Saved keys are passed only in the env block. They are masked on screen and in the details text, and never written to the build log. A run stops after 60 seconds with one plain line, and no server process is left behind.
-          - The toolbar, dark look, one-line build status and page layout are unchanged. Tests cover a passing server, a server that stops on start, a missing key, a failing tool, an input the owner must give and a hanging server.
+          Changes in this build (v0.3.0):
+          - New "What this build does" tab in the top toolbar. It lists each public-site claim in owner words with a Working or Not yet label and one short line of what is true in this build.
+          - The page marks five claims Not yet: JSON schemas on outputs (inputs only), briefs of any length (the local server refuses a request body over 8 MB), every file write path in the feed (starter files are grouped as one Scaffold entry), a duration on every feed entry, and a checksum for every release file (release notes show the zip SHA-256).
+          - No server features change. The existing pages and the dark look stay as they are; the new page is plain read-only text.
 
           The build is unsigned. Windows SmartScreen may warn the first time: choose More info, then Run anyway.
 
