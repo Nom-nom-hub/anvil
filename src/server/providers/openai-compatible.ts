@@ -1,4 +1,4 @@
-import { combineSignals, providerHttpError, sseData } from "./stream.js";
+import { ModelCallGuard, formatWait, modelIdleMs, providerHttpError, sseData } from "./stream.js";
 import { ProviderError, type ChatMessage, type ChatRequest, type ChatResponse, type Provider, type ProviderId, type TestResult, type ToolCall } from "./types.js";
 
 export interface OpenAICompatibleOptions {
@@ -18,15 +18,25 @@ export interface OpenAICompatibleOptions {
   unreachableHint?: string;
 }
 
+const LIST_MODELS_TIMEOUT_MS = 30_000;
+const TEST_CONNECTION_TIMEOUT_MS = 180_000;
+
 interface OpenAIToolCallDelta {
   index?: number;
   id?: string;
   function?: { name?: string; arguments?: string };
 }
 
+interface OpenAIDelta {
+  content?: string | null;
+  reasoning?: string | null;
+  reasoning_content?: string | null;
+  tool_calls?: OpenAIToolCallDelta[];
+}
+
 interface OpenAIChunk {
   choices?: Array<{
-    delta?: { content?: string | null; tool_calls?: OpenAIToolCallDelta[] };
+    delta?: OpenAIDelta;
     message?: { content?: string | null; tool_calls?: Array<{ id?: string; function?: { name?: string; arguments?: string } }> };
     finish_reason?: string | null;
   }>;
@@ -61,6 +71,9 @@ function toOpenAIMessages(messages: ChatMessage[]): unknown[] {
  * Talks to any server that implements the OpenAI chat completions API:
  * OpenAI, OpenRouter, Ollama Cloud (https://ollama.com/v1) and Ollama local
  * (http://127.0.0.1:11434/v1). Supports streaming and tool calls.
+ *
+ * A chat call has no total wall-clock limit. It is stopped only when the model sends
+ * nothing at all for the idle limit (30 minutes by default, see ANVIL_MODEL_IDLE_MS).
  */
 export class OpenAICompatibleProvider implements Provider {
   readonly id: ProviderId;
@@ -90,13 +103,25 @@ export class OpenAICompatibleProvider implements Provider {
     return new ProviderError(`Could not reach ${this.label} at ${this.options.baseUrl}.${hint}`);
   }
 
+  /** Turns any failure during one chat call into a plain message that says what happened. */
+  private chatError(error: unknown, guard: ModelCallGuard, parent: AbortSignal | undefined, phase: "connect" | "reply"): ProviderError {
+    if (error instanceof ProviderError) return error;
+    if (guard.timedOut) {
+      return new ProviderError(`The ${this.label} model sent nothing for ${formatWait(guard.idleMs)}, so Anvil stopped waiting. Check that the model is loaded and running, then try again.`);
+    }
+    if (parent?.aborted) return new ProviderError(`The ${this.label} model call was cancelled.`);
+    const message = error instanceof Error ? error.message : String(error);
+    if (phase === "connect") return this.unreachable(error, guard.idleMs);
+    return new ProviderError(`The ${this.label} reply stopped before it finished: ${message.slice(0, 200)}`);
+  }
+
   async listModels(): Promise<string[]> {
     const url = this.url(this.options.modelsPath ?? "/models");
     let response: Response;
     try {
-      response = await fetch(url, { headers: { accept: "application/json", ...this.authHeaders() }, signal: AbortSignal.timeout(8000) });
+      response = await fetch(url, { headers: { accept: "application/json", ...this.authHeaders() }, signal: AbortSignal.timeout(LIST_MODELS_TIMEOUT_MS) });
     } catch (error) {
-      throw this.unreachable(error, 8000);
+      throw this.unreachable(error, LIST_MODELS_TIMEOUT_MS);
     }
     if (!response.ok) throw await providerHttpError("Model list", response, this.options.apiKey);
     const json = (await response.json()) as { data?: Array<{ id?: string }>; models?: Array<{ name?: string; model?: string }> };
@@ -116,7 +141,7 @@ export class OpenAICompatibleProvider implements Provider {
         messages: [{ role: "user", content: "Reply with the single word: OK" }],
         maxTokens: 16,
         temperature: 0,
-        signal: AbortSignal.timeout(45_000),
+        signal: AbortSignal.timeout(TEST_CONNECTION_TIMEOUT_MS),
       });
       const reply = result.content.trim().replace(/\s+/g, " ").slice(0, 40);
       return { ok: true, latencyMs: Date.now() - started, detail: reply ? `Model replied "${reply}"` : "Model replied." };
@@ -138,66 +163,86 @@ export class OpenAICompatibleProvider implements Provider {
     if (request.maxTokens !== undefined) body.max_tokens = request.maxTokens;
     if (request.temperature !== undefined) body.temperature = request.temperature;
 
-    const timeoutMs = 240_000;
+    const guard = new ModelCallGuard(modelIdleMs(), request.signal);
     let response: Response;
     try {
       response = await fetch(this.url(this.options.chatPath ?? "/chat/completions"), {
         method: "POST",
         headers: { "content-type": "application/json", accept: streaming ? "text/event-stream, application/json" : "application/json", ...this.authHeaders() },
         body: JSON.stringify(body),
-        signal: combineSignals(request.signal, timeoutMs),
+        signal: guard.signal,
       });
     } catch (error) {
-      throw this.unreachable(error, timeoutMs);
+      guard.clear();
+      throw this.chatError(error, guard, request.signal, "connect");
     }
-    if (!response.ok) throw await providerHttpError("Chat completion", response, this.options.apiKey);
-
-    const contentType = response.headers.get("content-type") ?? "";
-    if (!streaming || !contentType.includes("text/event-stream")) {
-      const json = (await response.json()) as OpenAIChunk;
-      const choice = json.choices?.[0];
-      const content = choice?.message?.content ?? "";
-      if (request.onDelta && content) request.onDelta(content);
-      const toolCalls: ToolCall[] = (choice?.message?.tool_calls ?? []).map((call, index) => ({
-        id: call.id ?? `call_${index}`,
-        name: call.function?.name ?? "",
-        arguments: call.function?.arguments ?? "{}",
-      }));
-      return { content, toolCalls: toolCalls.filter((call) => call.name.length > 0), finishReason: choice?.finish_reason ?? "stop" };
+    if (!response.ok) {
+      guard.clear();
+      throw await providerHttpError("Chat completion", response, this.options.apiKey);
     }
 
-    let content = "";
-    let finishReason = "stop";
-    const pending = new Map<number, ToolCall>();
-    for await (const data of sseData(response)) {
-      if (data === "[DONE]") break;
-      let chunk: OpenAIChunk;
-      try {
-        chunk = JSON.parse(data) as OpenAIChunk;
-      } catch {
-        continue;
+    try {
+      const contentType = response.headers.get("content-type") ?? "";
+      if (!streaming || !contentType.includes("text/event-stream")) {
+        guard.touch();
+        let json: OpenAIChunk;
+        try {
+          json = (await response.json()) as OpenAIChunk;
+        } catch (error) {
+          if (guard.timedOut || request.signal?.aborted) throw error;
+          throw new ProviderError(`The ${this.label} reply was not valid JSON: ${error instanceof Error ? error.message : "parse error"}`);
+        }
+        const choice = json.choices?.[0];
+        const content = choice?.message?.content ?? "";
+        if (request.onDelta && content) request.onDelta(content);
+        const toolCalls: ToolCall[] = (choice?.message?.tool_calls ?? []).map((call, index) => ({
+          id: call.id ?? `call_${index}`,
+          name: call.function?.name ?? "",
+          arguments: call.function?.arguments ?? "{}",
+        }));
+        return { content, toolCalls: toolCalls.filter((call) => call.name.length > 0), finishReason: choice?.finish_reason ?? "stop" };
       }
-      const choice = chunk.choices?.[0];
-      if (!choice) continue;
-      const delta = choice.delta;
-      if (delta?.content) {
-        content += delta.content;
-        request.onDelta?.(delta.content);
+
+      let content = "";
+      let finishReason = "stop";
+      const pending = new Map<number, ToolCall>();
+      for await (const data of sseData(response)) {
+        guard.touch();
+        if (data === "[DONE]") break;
+        let chunk: OpenAIChunk;
+        try {
+          chunk = JSON.parse(data) as OpenAIChunk;
+        } catch {
+          continue;
+        }
+        const choice = chunk.choices?.[0];
+        if (!choice) continue;
+        const delta = choice.delta;
+        const reasoning = delta?.reasoning ?? delta?.reasoning_content;
+        if (reasoning) request.onReasoning?.(reasoning);
+        if (delta?.content) {
+          content += delta.content;
+          request.onDelta?.(delta.content);
+        }
+        for (const part of delta?.tool_calls ?? []) {
+          const index = part.index ?? 0;
+          const current = pending.get(index) ?? { id: `call_${index}`, name: "", arguments: "" };
+          if (part.id) current.id = part.id;
+          if (part.function?.name) current.name += part.function.name;
+          if (part.function?.arguments) current.arguments += part.function.arguments;
+          pending.set(index, current);
+        }
+        if (choice.finish_reason) finishReason = choice.finish_reason;
       }
-      for (const part of delta?.tool_calls ?? []) {
-        const index = part.index ?? 0;
-        const current = pending.get(index) ?? { id: `call_${index}`, name: "", arguments: "" };
-        if (part.id) current.id = part.id;
-        if (part.function?.name) current.name += part.function.name;
-        if (part.function?.arguments) current.arguments += part.function.arguments;
-        pending.set(index, current);
-      }
-      if (choice.finish_reason) finishReason = choice.finish_reason;
+      const toolCalls = [...pending.entries()]
+        .sort((a, b) => a[0] - b[0])
+        .map(([, call]) => ({ ...call, arguments: call.arguments.trim().length > 0 ? call.arguments : "{}" }))
+        .filter((call) => call.name.length > 0);
+      return { content, toolCalls, finishReason };
+    } catch (error) {
+      throw this.chatError(error, guard, request.signal, "reply");
+    } finally {
+      guard.clear();
     }
-    const toolCalls = [...pending.entries()]
-      .sort((a, b) => a[0] - b[0])
-      .map(([, call]) => ({ ...call, arguments: call.arguments.trim().length > 0 ? call.arguments : "{}" }))
-      .filter((call) => call.name.length > 0);
-    return { content, toolCalls, finishReason };
   }
 }

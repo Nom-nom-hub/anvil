@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import type { BuildMetrics, BuildStepState, LogEntry, PublicConfig } from "../api";
+import type { BuildMetrics, BuildStepState, FeedItem, PublicConfig } from "../api";
 import { formatDuration } from "../api";
 import { Icon } from "../highlight";
 import { FileTree } from "../tree";
@@ -27,7 +27,19 @@ const EXAMPLES: Array<{ label: string; brief: string }> = [
   },
 ];
 
-const LOG_CLASS: Record<LogEntry["level"], string> = { info: "", accent: "a", ok: "g", warn: "y", error: "r", dim: "d" };
+const LOG_CLASS: Record<NonNullable<FeedItem["level"]>, string> = { info: "", accent: "a", ok: "g", warn: "y", error: "r", dim: "d" };
+
+const KIND_TAG: Record<Exclude<FeedItem["kind"], "log">, string> = {
+  phase: "STEP",
+  model: "MODEL",
+  write: "WRITE",
+  tool: "TOOL",
+  command: "CMD",
+  attempt: "TRY",
+  result: "OUT",
+  info: "DONE",
+  error: "FAIL",
+};
 
 const PRODUCTION_CHECKS = [
   "Strict JSON schemas on every input and output.",
@@ -45,7 +57,7 @@ export interface BuildScreenProps {
   securityReview: boolean;
   setSecurityReview: (value: boolean) => void;
   steps: BuildStepState[];
-  logs: LogEntry[];
+  feed: FeedItem[];
   metrics: BuildMetrics;
   status: "idle" | "running" | "ready" | "needs_review" | "failed";
   building: boolean;
@@ -60,12 +72,27 @@ export interface BuildScreenProps {
 }
 
 export function BuildScreen(props: BuildScreenProps) {
-  const { config, brief, setBrief, securityReview, setSecurityReview, steps, logs, metrics, status, building, startedAt, endedAt, now, files, rootName, error, onBuild, onGo } = props;
+  const { config, brief, setBrief, securityReview, setSecurityReview, steps, feed, metrics, status, building, startedAt, endedAt, now, files, rootName, error, onBuild, onGo } = props;
   const logRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (logRef.current) logRef.current.scrollTop = logRef.current.scrollHeight;
-  }, [logs]);
+  }, [feed]);
+
+  // The last model entry says plainly whether the model is working and what it is doing.
+  let modelState: { title: string; mode: "waiting" | "thinking" | "writing" } | null = null;
+  for (let index = feed.length - 1; index >= 0; index -= 1) {
+    const item = feed[index];
+    if (item && item.kind === "model") {
+      if (item.status === "run") {
+        const body = item.text ?? "";
+        const mode = body.includes("Model text:") ? "writing" : body.includes("Thinking:") ? "thinking" : "waiting";
+        modelState = { title: item.title, mode };
+      }
+      break;
+    }
+  }
+  const offset = (at: number): string => (startedAt ? `+${formatDuration(Math.max(0, at - startedAt))}` : "");
 
   const connected = Boolean(config?.configured);
   const pipeSub = status === "idle" ? "idle" : status === "running" ? "running" : `${status === "failed" ? "failed" : "finished"}${startedAt ? ` · ${formatDuration((endedAt ?? now) - startedAt)}` : ""}`;
@@ -173,20 +200,51 @@ export function BuildScreen(props: BuildScreenProps) {
               <i />
               <i />
               <i />
-              <span style={{ marginLeft: 6 }}>anvil · build log</span>
+              <span style={{ marginLeft: 6 }}>anvil · live feed</span>
+              {building ? (
+                <span className={`feed-state${modelState ? " on" : ""}`} id="feedState">
+                  <span className="feed-dot" />
+                  {modelState
+                    ? modelState.mode === "waiting"
+                      ? `thinking · waiting on the model · ${modelState.title}`
+                      : modelState.mode === "thinking"
+                        ? "model is thinking…"
+                        : "model is writing the reply…"
+                    : "working…"}
+                </span>
+              ) : null}
+              {feed.length > 0 ? <span className="feed-count">{feed.length}</span> : null}
             </div>
-            <div className="term-b" id="log" ref={logRef}>
-              {logs.length === 0 ? (
+            <div className="term-b feed" id="log" ref={logRef}>
+              {feed.length === 0 ? (
                 <span className="d">ready. describe your server and press Build.</span>
               ) : (
-                logs.map((entry, index) => (
-                  <span key={index} className={LOG_CLASS[entry.level]}>
-                    {entry.text}
-                    {"\n"}
-                  </span>
-                ))
+                feed.map((item) => {
+                  if (item.kind === "log") {
+                    return (
+                      <div key={item.seq} className={`fl ${LOG_CLASS[item.level ?? "info"]}`}>
+                        <span className="fl-t">{offset(item.at)}</span>
+                        <span className="fl-x">{item.text}</span>
+                      </div>
+                    );
+                  }
+                  const status = item.status ?? "ok";
+                  return (
+                    <div key={item.seq} className={`fa k-${item.kind} s-${status}`}>
+                      <div className="fa-h">
+                        <span className="fa-t">{offset(item.at)}</span>
+                        <span className="fa-tag">{KIND_TAG[item.kind]}</span>
+                        <span className="fa-title">{item.title}</span>
+                        {item.durationMs !== undefined ? <span className="fa-dur">{formatDuration(item.durationMs)}</span> : null}
+                      </div>
+                      {item.kind === "write" || item.kind === "result" ? <div className="fa-path">{item.text}</div> : null}
+                      {item.kind !== "write" && item.kind !== "result" && item.text ? <div className="fa-body">{item.text}</div> : null}
+                      {item.detail ? <pre className="fa-detail">{item.detail}</pre> : null}
+                    </div>
+                  );
+                })
               )}
-              {error && logs.length > 0 ? <span className="r">{"\n"}{error}{"\n"}</span> : null}
+              {error && feed.length > 0 ? <div className="fl r"><span className="fl-x">{error}</span></div> : null}
             </div>
           </div>
           <div className="metrics">

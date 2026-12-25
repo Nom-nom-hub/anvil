@@ -8,9 +8,9 @@ No account, no cloud of ours. Keys and projects stay on your machine.
 
 ## What it does
 
-- **New server** — describe the server in plain words (for example Stripe payments ops). Anvil writes a spec, one focused tool per file, strict zod schemas, typed errors, timeouts, retries with backoff, and rate-limit handling.
-- **Build pipeline** — spec → implementation → tests → security review → docs/packaging, driven by real build events. If the generated project does not build or its tests fail, the real error goes back to the model and the build retries (up to 3 attempts). Pass/fail counts are real.
-- **Servers** — lists servers that really exist under `~/Anvil/servers/<slug>` with status, tool count, test result and last build time. Open one to continue.
+- **New server** — describe the server in plain words (for example Stripe payments ops). Briefs can be any length; there is no character cap. Anvil writes a spec, one focused tool per file, strict zod schemas, typed errors, timeouts, retries with backoff, and rate-limit handling.
+- **Build pipeline** — spec → implementation → tests → security review → docs/packaging, driven by real build events. If the generated project does not build or its tests fail, the real error goes back to the model and the build retries (up to 3 attempts). Pass/fail counts are real. The **live feed** in the build log panel shows every step in order as it happens: when the model is thinking or waiting on it, the model's reasoning and text, every tool call, every file write with its path, every command with its exit code and output, the time each entry took, and all attempts when a build fails.
+- **Servers** — lists servers that really exist under `~/Anvil/servers/<slug>` with status, tool count, test result and last build time. Open one to continue, or press **Delete** and confirm to remove that server's folder (only folders under the Anvil data folder can be deleted).
 - **Tools** — tools read from the built server with a live MCP `tools/list`: real JSON schemas, annotations (read-only / destructive) and descriptions.
 - **Inspector & tests** — runs a real MCP `tools/call` against the built server (stdio) and shows the real result or typed error, plus the real test suite results. You can re-run the test suite.
 - **Package** — real connect snippets for Claude Desktop, Cursor and VS Code, release checks computed from disk and a live `tools/list`, a zip export of the built project, an `npm pack` tarball, and a Docker build when Docker is on PATH.
@@ -18,31 +18,9 @@ No account, no cloud of ours. Keys and projects stay on your machine.
 
 ## Requirements
 
-- Node.js 20.11 or newer (Windows, Linux or macOS), or the Windows desktop app (it bundles its own runtime)
+- Node.js 20.11 or newer (Windows, Linux or macOS)
 - A model: Ollama running locally, or an API key for Ollama Cloud, Anthropic, OpenAI or OpenRouter
 - Optional: Docker, if you want Anvil to build the generated image
-
-## Windows desktop app
-
-Download `anvil-windows.zip` from the [v0.2.0 release](https://github.com/Nom-nom-hub/anvil/releases/tag/v0.2.0).
-It holds the NSIS installer, the MSI, a portable folder and `README.md` with install steps.
-
-Anvil for Windows is a small Tauri 2 shell in `src-tauri/`:
-
-- On launch it picks a free local port, starts the bundled backend (`node.exe` + `dist-server/server/index.js`, started with `ANVIL_SHELL=1`), waits for `GET /api/health` to answer `{"ok":true}`, then loads the built UI from the same server. `startAnvilServer()` in `src/server/lifecycle.ts` is the same code path the browser dev server uses.
-- On quit it sends `POST /api/shutdown`, waits for the backend to stop, and kills it only if it does not exit.
-- The window title is "Anvil" and the minimum size is 1100 x 720.
-- Data stays in `%USERPROFILE%\Anvil`: `servers\` for generated projects and `config.json` for provider settings (no keys). Keys go to the Windows Credential Manager, with `secrets.json` in the same folder as fallback.
-- The build is unsigned. The startup routes are tested in `test/lifecycle.test.ts`; the Windows build runs in CI because the Tauri bundle targets `windows-latest`.
-
-Build the Windows app locally on Windows:
-
-```powershell
-npm ci
-npm run build
-npm run bundle:server   # draws the icon set, copies backend, UI and node.exe into src-tauri/server
-npm run tauri build     # NSIS, MSI and Anvil.exe in src-tauri/target/release/bundle
-```
 
 ## Quick start
 
@@ -88,7 +66,7 @@ The key is sent only to the provider you picked.
 ## Build a server
 
 1. Open **New server**, describe the server, and press **Build production server**.
-2. Watch the real pipeline steps, build log and metrics.
+2. Watch the live feed and the real pipeline steps, build log and metrics.
 3. When it finishes, open **Servers**, **Tools**, **Inspector & tests** and **Package**.
 
 Where things are written (override the root with `ANVIL_HOME`):
@@ -130,18 +108,42 @@ npm test
 The test suite has no real external model calls and is deterministic:
 
 - Unit and API tests for config, secret storage, the build pipeline and the HTTP API
-- Desktop shell backend tests: `startAnvilServer()`, `waitForHealth()`, `stopAnvilServer()` and the guarded `POST /api/shutdown` route (`test/lifecycle.test.ts`)
+- Server delete tests: the folder under the Anvil data folder is removed, list entries update, and traversal, files outside the folder and symlinks are refused (`test/delete-server.test.ts`)
+- Timeout tests: a slow model stream that keeps sending data can run past the idle limit, a silent model fails with a plain message, and the default limits stay generous (`test/timeouts.test.ts`)
 - Ollama local and Ollama Cloud client tests against a local stub HTTP server that mimics `/api/tags`, `/api/models` and OpenAI-compatible streaming chat with tool calls
 - Anthropic streaming and tool-use tests against the same stub
 - A full end-to-end build test that runs the real pipeline, `npm install`, `tsc`, the generated test suite, a real MCP inspector call against a local mock API, release checks, zip export and the fix-and-retry loop. This test needs network access for `npm install` in the generated project.
 
-GitHub Actions (`.github/workflows/ci.yml`) runs typecheck, build and tests on `ubuntu-latest` and `windows-latest`. On every push to `main`, the `release-windows` job also builds the Windows desktop app and attaches `anvil-windows.zip` to the `v0.2.0` release.
+GitHub Actions (`.github/workflows/ci.yml`) runs typecheck, build and tests on `ubuntu-latest` and `windows-latest`. On every push to `main`, the `release-windows` job also builds the Windows desktop app and attaches `anvil-windows.zip` to the release named after the version in `package.json` (currently `v0.2.1`).
 
 ### Stub Ollama (development only)
 
 `npm run stub:ollama` starts a small scripted stand-in for Ollama on port 11434 so the UI can be tried without a model.
 It is a **scripted test provider, not a real model**: it returns fixed tool files for the demo brief and replies `ok` to the connection test.
 Use real Ollama or a real API key for actual builds.
+
+## Windows desktop app
+
+Download `anvil-windows.zip` from the [v0.2.1 release](https://github.com/Nom-nom-hub/anvil/releases/tag/v0.2.1).
+It holds the NSIS installer, the MSI, a portable folder and `README.md` with install steps.
+
+Anvil for Windows is a small Tauri 2 shell in `src-tauri/`:
+
+- On launch it picks a free local port, starts the bundled backend (`node.exe` + `dist-server/server/index.js`, started with `ANVIL_SHELL=1`), waits for `GET /api/health` to answer `{"ok":true}`, then loads the built UI from the same server. `startAnvilServer()` in `src/server/lifecycle.ts` is the same code path the browser dev server uses.
+- On quit it sends `POST /api/shutdown`, waits for the backend to stop, and kills it only if it does not exit.
+- Model calls have no total wall-clock limit. A call is only stopped when the model sends nothing at all for 30 minutes (override with `ANVIL_MODEL_IDLE_MS`), or when the app cancels it. Commands in the build loop get generous limits (`BUILD_TIMEOUTS` in `src/server/build/verify.ts`: 15 min install, 5 min build, 5 min tests).
+- The window title is "Anvil" and the minimum size is 1100 x 720.
+- Data stays in `%USERPROFILE%\Anvil`: `servers\` for generated projects and `config.json` for provider settings (no keys). Keys go to the Windows Credential Manager, with `secrets.json` in the same folder as fallback.
+- The build is unsigned. The startup routes are tested in `test/lifecycle.test.ts`; the Windows build runs in CI because the Tauri bundle targets `windows-latest`.
+
+Build the Windows app locally on Windows:
+
+```powershell
+npm ci
+npm run build
+npm run bundle:server   # draws the icon set, copies backend, UI and node.exe into src-tauri/server
+npm run tauri build     # NSIS, MSI and Anvil.exe in src-tauri/target/release/bundle
+```
 
 ## Project layout
 
@@ -152,7 +154,7 @@ src/server/providers/  Ollama local/cloud + Anthropic/OpenAI/OpenRouter, one pro
 src/server/build/  spec, prompts, agent loop, scaffold, verify, security scan, docs, pipeline
 templates/         files scaffolded into every generated MCP server
 web/               React 19 + Vite UI (built to web/dist)
-scripts/           stub-ollama.ts (dev only), bundle-server.mjs (Windows asset staging)
+scripts/           stub-ollama.ts (dev only), bundle-server.mjs (Windows sidecar staging)
 test/              vitest tests, stub LLM server and scripted builder
 ```
 
