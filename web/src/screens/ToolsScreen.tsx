@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import type { InspectOutcome, McpTool, ServerMeta, UseResult, UseTarget } from "../api";
+import type { InspectOutcome, McpTool, ServerExportResult, ServerMeta, UseResult, UseTarget } from "../api";
 import { formatDuration, post } from "../api";
 import { CopyButton, Icon, JsonBlock, toolBadge } from "../highlight";
 import { AddToolControls } from "../AddToolControls";
@@ -69,6 +69,8 @@ export function UseServerPanel({ slug, open = true, target, result, busy, error,
               <div className={`use-line ${result.status === "created" || result.status === "written" ? "ok" : "warn"}`} id="useStatus">
                 {result.message}
               </div>
+              {result.secretLine ? <div className="use-line ok" id="useSecretNote">{result.secretLine}</div> : null}
+              {result.missingLine ? <div className="use-line warn" id="useMissingKey">{result.missingLine}</div> : null}
               {result.backupPath ? <div className="use-sub" id="useBackup">Backup: {result.backupPath}</div> : null}
               <div className="label use-entry-label">
                 <span>Config entry for {result.label}</span>
@@ -170,6 +172,8 @@ export function ToolsScreen({ meta, tools, loading, error, onGo }: ToolsScreenPr
   const [useResult, setUseResult] = useState<UseResult | null>(null);
   const [useBusy, setUseBusy] = useState<UseTarget | null>(null);
   const [useError, setUseError] = useState<string | null>(null);
+  const [exporting, setExporting] = useState(false);
+  const [exportMsg, setExportMsg] = useState<{ ok: boolean; text: string } | null>(null);
 
   useEffect(() => {
     setSelectedName((previous) => (tools.some((tool) => tool.name === previous) ? previous : (tools[0]?.name ?? null)));
@@ -181,6 +185,8 @@ export function ToolsScreen({ meta, tools, loading, error, onGo }: ToolsScreenPr
     setUseResult(null);
     setUseError(null);
     setUseBusy(null);
+    setExporting(false);
+    setExportMsg(null);
   }, [meta?.slug]);
 
   const filtered = useMemo(() => {
@@ -219,6 +225,20 @@ export function ToolsScreen({ meta, tools, loading, error, onGo }: ToolsScreenPr
       setUseError(caught instanceof Error ? caught.message : "The server config could not be written.");
     } finally {
       setUseBusy(null);
+    }
+  };
+
+  const runExport = async () => {
+    if (!meta || exporting) return;
+    setExporting(true);
+    setExportMsg(null);
+    try {
+      const result = await post<ServerExportResult>(`/api/servers/${meta.slug}/export`, {});
+      setExportMsg({ ok: true, text: `Exported to ${result.exportPath}.` });
+    } catch (caught) {
+      setExportMsg({ ok: false, text: caught instanceof Error ? caught.message : "The server could not be exported." });
+    } finally {
+      setExporting(false);
     }
   };
 
@@ -284,7 +304,16 @@ export function ToolsScreen({ meta, tools, loading, error, onGo }: ToolsScreenPr
           <Icon name="plug" />
           {useOpen ? "Close" : "Use this server"}
         </button>
+        <button className="btn sm" id="exportBtn" type="button" onClick={() => void runExport()} disabled={exporting}>
+          <Icon name="box" />
+          {exporting ? "Exporting…" : "Export"}
+        </button>
       </div>
+      {exportMsg ? (
+        <div className={`use-line ${exportMsg.ok ? "ok" : "bad"}`} id="exportMsg">
+          {exportMsg.text}
+        </div>
+      ) : null}
       <UseServerPanel
         slug={meta.slug}
         open={useOpen}

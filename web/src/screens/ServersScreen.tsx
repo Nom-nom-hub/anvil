@@ -1,6 +1,6 @@
-import { Fragment, useEffect, useState } from "react";
-import type { HealState, ServerMeta } from "../api";
-import { api, post, timeAgo } from "../api";
+import { Fragment, useEffect, useRef, useState } from "react";
+import type { HealState, ServerExportResult, ServerImportResult, ServerMeta } from "../api";
+import { api, post, postZip, timeAgo } from "../api";
 import { Icon } from "../highlight";
 
 export interface ServersScreenProps {
@@ -9,6 +9,7 @@ export interface ServersScreenProps {
   onOpen: (slug: string) => void;
   onDelete: (slug: string) => Promise<void>;
   onNew: () => void;
+  onImported?: (slug: string) => void | Promise<void>;
 }
 
 interface HealUi {
@@ -38,11 +39,17 @@ function UntrustedChip() {
   );
 }
 
-export function ServersScreen({ servers, serversDir, onOpen, onDelete, onNew }: ServersScreenProps) {
+export function ServersScreen({ servers, serversDir, onOpen, onDelete, onNew, onImported }: ServersScreenProps) {
   const [confirmSlug, setConfirmSlug] = useState<string | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [heal, setHeal] = useState<Record<string, HealUi>>({});
+  const importInputRef = useRef<HTMLInputElement | null>(null);
+  const [importing, setImporting] = useState(false);
+  const [importError, setImportError] = useState<string | null>(null);
+  const [importMessage, setImportMessage] = useState<string | null>(null);
+  const [exporting, setExporting] = useState<Record<string, boolean>>({});
+  const [exportMsg, setExportMsg] = useState<Record<string, { ok: boolean; text: string }>>({});
 
   useEffect(() => {
     let cancelled = false;
@@ -84,6 +91,53 @@ export function ServersScreen({ servers, serversDir, onOpen, onDelete, onNew }: 
     }
   };
 
+  const runImport = async (file: File | null): Promise<void> => {
+    if (!file || importing) return;
+    setImporting(true);
+    setImportError(null);
+    setImportMessage(null);
+    try {
+      const buffer = await file.arrayBuffer();
+      const result = await postZip<ServerImportResult>("/api/servers/import", buffer);
+      setImportMessage(`Imported ${result.meta.displayName || result.slug} as ${result.slug}.`);
+      try {
+        await onImported?.(result.slug);
+      } catch {
+        // The server is imported; the list refresh can be retried.
+      }
+      if (importInputRef.current) importInputRef.current.value = "";
+    } catch (error) {
+      setImportError(error instanceof Error ? error.message : "The server could not be imported.");
+    } finally {
+      setImporting(false);
+    }
+  };
+
+  const runExport = async (slug: string): Promise<void> => {
+    if (exporting[slug]) return;
+    setExporting((previous) => ({ ...previous, [slug]: true }));
+    setExportMsg((previous) => {
+      const next = { ...previous };
+      delete next[slug];
+      return next;
+    });
+    try {
+      const result = await post<ServerExportResult>(`/api/servers/${slug}/export`, {});
+      setExportMsg((previous) => ({ ...previous, [slug]: { ok: true, text: `Exported to ${result.exportPath}.` } }));
+    } catch (error) {
+      setExportMsg((previous) => ({
+        ...previous,
+        [slug]: { ok: false, text: error instanceof Error ? error.message : "The server could not be exported." },
+      }));
+    } finally {
+      setExporting((previous) => {
+        const next = { ...previous };
+        delete next[slug];
+        return next;
+      });
+    }
+  };
+
   const closeConfirm = () => {
     if (deleting) return;
     setConfirmSlug(null);
@@ -111,7 +165,21 @@ export function ServersScreen({ servers, serversDir, onOpen, onDelete, onNew }: 
           <Icon name="server" />
           Servers
           <span className="sub">stored locally · {serversDir || "~/Anvil/servers"}</span>
+          <button className="btn sm ghost" id="importBtn" type="button" onClick={() => importInputRef.current?.click()} disabled={importing}>
+            {importing ? "Importing…" : "Import"}
+          </button>
+          <input
+            ref={importInputRef}
+            id="importFile"
+            type="file"
+            accept=".zip,application/zip"
+            hidden
+            onChange={(event) => void runImport(event.target.files?.[0] ?? null)}
+          />
         </div>
+        {importing ? <div className="use-line import-line" id="importBusy">Installing and building the imported server…</div> : null}
+        {importError ? <div className="use-line bad import-line" id="importError">{importError}</div> : null}
+        {importMessage ? <div className="use-line ok import-line" id="importResult">{importMessage}</div> : null}
         {servers.length === 0 ? (
           <div className="empty">
             <Icon name="server" />
@@ -153,7 +221,7 @@ export function ServersScreen({ servers, serversDir, onOpen, onDelete, onNew }: 
                       <tr>
                         <td>
                           <div className="nm">
-                            {server.slug} <small>{server.packageName}</small>
+                            {server.slug} {server.imported ? <span className="m imported" id={`imported-${server.slug}`}>imported</span> : null} <small>{server.packageName}</small>
                           </div>
                         </td>
                         <td>
@@ -168,6 +236,11 @@ export function ServersScreen({ servers, serversDir, onOpen, onDelete, onNew }: 
                         </td>
                         <td style={{ textAlign: "right" }}>
                           <div className="row-actions">
+                            {healable ? (
+                              <button className="btn sm ghost" id={`export-${server.slug}`} type="button" onClick={() => void runExport(server.slug)} disabled={Boolean(exporting[server.slug])}>
+                                {exporting[server.slug] ? "Exporting…" : "Export"}
+                              </button>
+                            ) : null}
                             {healable ? (
                               <button className="btn sm ghost" type="button" onClick={() => void runHeal(server.slug, "check")} disabled={busy !== null}>
                                 {busy === "check" ? "Checking…" : "Check this server"}
@@ -190,6 +263,17 @@ export function ServersScreen({ servers, serversDir, onOpen, onDelete, onNew }: 
                           </div>
                         </td>
                       </tr>
+                      {exportMsg[server.slug] ? (
+                        <tr className="heal-row">
+                          <td colSpan={6}>
+                            <div className="heal-box">
+                              <div className={`heal-line ${exportMsg[server.slug].ok ? "ok" : "bad"}`} id={`exportMsg-${server.slug}`}>
+                                {exportMsg[server.slug].text}
+                              </div>
+                            </div>
+                          </td>
+                        </tr>
+                      ) : null}
                       {showHealRow ? (
                         <tr className="heal-row">
                           <td colSpan={6}>

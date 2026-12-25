@@ -1,28 +1,45 @@
 import fs from "node:fs";
 import path from "node:path";
+import { Entry } from "@napi-rs/keyring";
 import { builtEntry } from "./mcp.js";
 import { writeFileAtomic } from "./paths.js";
+import { readMeta, type ServerMeta } from "./projects.js";
+import { getSecret } from "./secrets.js";
 
 export type UseTarget = "claude" | "cursor" | "vscode";
 export type UseStatus = "created" | "written" | "missing-folder" | "parse-error";
 
+/** Shown in the panel and in the copy text in place of a saved key value. */
+export const MASKED_SECRET = "********";
+
 export interface ServerUseEntry {
   command: string;
   args: string[];
+  /** Present when the server has saved keys. Real values go only into the config file. */
+  env?: Record<string, string>;
 }
 
 export interface UseResult {
   target: UseTarget;
   label: string;
   configPath: string | null;
+  /** The entry with masked key values. The real values are never sent to the screen. */
   entry: ServerUseEntry;
   snippet: { mcpServers: Record<string, ServerUseEntry> };
-  /** The exact JSON shown in the panel and copied by "Copy config". */
+  /** The exact JSON shown in the panel and copied by "Copy config". Key values are masked. */
   entryText: string;
   status: UseStatus;
   message: string;
   backupPath: string | null;
   restartNote: string;
+  /** Names of the saved keys whose real values were written into the config entry. */
+  envKeys: string[];
+  /** Required key names that are not saved. The entry is written without them. */
+  missingKeys: string[];
+  /** One plain line about the real keys written into the entry, or null when there is no saved key. */
+  secretLine: string | null;
+  /** One plain line that names the missing key, or null when every required key is saved. */
+  missingLine: string | null;
 }
 
 interface TargetDef {
@@ -57,6 +74,66 @@ export function serverCommand(dir: string): ServerUseEntry {
   return { command: "node", args: [entryPath] };
 }
 
+/**
+ * The keys this server needs: the metadata names plus secret variables listed in
+ * server.json (written by the scaffold for each keyed server).
+ */
+export function serverSecretNames(dir: string, meta?: ServerMeta | null): string[] {
+  const names: string[] = [];
+  const add = (value: unknown): void => {
+    if (typeof value !== "string") return;
+    const name = value.trim();
+    if (!name || name === "LOCAL_NO_KEY") return;
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) return;
+    if (!names.includes(name)) names.push(name);
+  };
+  const localOnly = meta?.spec?.api?.baseUrl === "https://local.invalid";
+  if (localOnly) return names;
+  add(meta?.secretName);
+  add(meta?.spec?.auth?.secretName);
+  try {
+    const manifest = JSON.parse(fs.readFileSync(path.join(dir, "server.json"), "utf8")) as { packages?: unknown };
+    if (Array.isArray(manifest.packages)) {
+      for (const item of manifest.packages) {
+        if (!item || typeof item !== "object") continue;
+        const vars = (item as { environmentVariables?: unknown }).environmentVariables;
+        if (!Array.isArray(vars)) continue;
+        for (const entry of vars) {
+          if (!entry || typeof entry !== "object") continue;
+          const def = entry as { name?: unknown; isSecret?: unknown; isRequired?: unknown };
+          if (def.isSecret === true || def.isRequired === true) add(def.name);
+        }
+      }
+    }
+  } catch {
+    // No readable manifest: the metadata names above are still checked.
+  }
+  return names;
+}
+
+/**
+ * Reads a saved server key from the store the generated server uses: the environment
+ * first, then the OS keychain entry under service "anvil.<slug>", then Anvil's own
+ * secret store. Returns undefined when no key is saved. Values are never logged.
+ */
+export function readSavedServerKey(serviceSlug: string, name: string, env: NodeJS.ProcessEnv = process.env): string | undefined {
+  const fromEnv = env[name];
+  if (fromEnv && fromEnv.trim().length > 0) return fromEnv.trim();
+  try {
+    const value = new Entry(`anvil.${serviceSlug}`, name).getPassword();
+    if (value && value.trim().length > 0) return value.trim();
+  } catch {
+    // No OS keychain on this machine or no key saved under this service.
+  }
+  try {
+    const value = getSecret(name);
+    if (value && value.trim().length > 0) return value.trim();
+  } catch {
+    // The local fallback store is unreadable: treat the key as not saved.
+  }
+  return undefined;
+}
+
 function backupPathFor(configPath: string, now: Date): string {
   const stamp = now.toISOString().replace(/[:.]/g, "-");
   const base = `${configPath}.backup-${stamp}`;
@@ -72,10 +149,15 @@ function backupPathFor(configPath: string, now: Date): string {
 export interface InstallOptions {
   env?: NodeJS.ProcessEnv;
   now?: Date;
+  meta?: ServerMeta | null;
+  /** Tests can supply the saved key store directly. Default reads the real store. */
+  readSecret?: (name: string) => string | undefined;
 }
 
 /**
  * Writes the server entry into the target app's mcpServers config.
+ * Saved keys go into the entry's env block as real values in the config file only.
+ * The returned entry, snippet and copy text always show the key names with a masked value.
  * It backs up an existing file next to itself first, preserves every other server
  * and top-level key, never creates a missing app folder, and never rewrites a file
  * that cannot be parsed.
@@ -84,22 +166,74 @@ export function installServerEntry(slug: string, dir: string, target: UseTarget,
   const env = options.env ?? process.env;
   const now = options.now ?? new Date();
   const { label, folder, configPath } = targetFolder(target, env);
-  const entry = serverCommand(dir);
-  const snippet: { mcpServers: Record<string, ServerUseEntry> } = { mcpServers: { [slug]: entry } };
+  const command = serverCommand(dir);
+  const meta = options.meta ?? readMeta(dir);
+  const serviceSlug = meta?.keychainSlug ?? slug;
+  const readSecret = options.readSecret ?? ((name: string) => readSavedServerKey(serviceSlug, name));
+  const names = serverSecretNames(dir, meta);
+
+  const saved: string[] = [];
+  const missing: string[] = [];
+  const realEnv: Record<string, string> = {};
+  const maskedEnv: Record<string, string> = {};
+  for (const name of names) {
+    const value = readSecret(name);
+    if (typeof value === "string" && value.trim().length > 0) {
+      saved.push(name);
+      realEnv[name] = value.trim();
+      maskedEnv[name] = MASKED_SECRET;
+    } else {
+      missing.push(name);
+    }
+  }
+
+  const actualEntry: ServerUseEntry = {
+    command: command.command,
+    args: command.args,
+    ...(saved.length > 0 ? { env: realEnv } : {}),
+  };
+  const maskedEntry: ServerUseEntry = {
+    command: command.command,
+    args: command.args,
+    ...(saved.length > 0 ? { env: maskedEnv } : {}),
+  };
+  const snippet: { mcpServers: Record<string, ServerUseEntry> } = { mcpServers: { [slug]: maskedEntry } };
+  const actualSnippet: { mcpServers: Record<string, ServerUseEntry> } = { mcpServers: { [slug]: actualEntry } };
   const entryText = JSON.stringify(snippet, null, 2);
   const restartNote = `Restart ${label} to load this server.`;
-  const result = (status: UseStatus, message: string, extra: { configPath?: string | null; backupPath?: string | null } = {}): UseResult => ({
-    target,
-    label,
-    configPath: extra.configPath ?? configPath,
-    entry,
-    snippet,
-    entryText,
-    status,
-    message,
-    backupPath: extra.backupPath ?? null,
-    restartNote,
-  });
+  const result = (status: UseStatus, message: string, extra: { configPath?: string | null; backupPath?: string | null } = {}): UseResult => {
+    const written = status === "created" || status === "written";
+    const secretLine = saved.length === 0
+      ? null
+      : written
+        ? saved.length === 1
+          ? `The real key for ${saved[0]} is written into the entry.`
+          : `The real keys for ${saved.join(", ")} are written into the entry.`
+        : saved.length === 1
+          ? `The real key for ${saved[0]} is not written because the config file was not changed.`
+          : `The real keys for ${saved.join(", ")} are not written because the config file was not changed.`;
+    const missingLine = missing.length === 0
+      ? null
+      : missing.length === 1
+        ? `The required key ${missing[0]} is not saved. ${written ? "The entry was written without it." : "The entry does not include it."}`
+        : `The required keys ${missing.join(", ")} are not saved. ${written ? "The entry was written without them." : "The entry does not include them."}`;
+    return {
+      target,
+      label,
+      configPath: extra.configPath ?? configPath,
+      entry: maskedEntry,
+      snippet,
+      entryText,
+      status,
+      message,
+      backupPath: extra.backupPath ?? null,
+      restartNote,
+      envKeys: saved,
+      missingKeys: missing,
+      secretLine,
+      missingLine,
+    };
+  };
 
   if (!folder || !configPath) {
     return result("missing-folder", `${label} is not installed: its config folder was not found. Anvil did not create it.`);
@@ -116,7 +250,7 @@ export function installServerEntry(slug: string, dir: string, target: UseTarget,
 
   if (!fs.existsSync(configPath)) {
     try {
-      writeFileAtomic(configPath, `${JSON.stringify(snippet, null, 2)}\n`);
+      writeFileAtomic(configPath, `${JSON.stringify(actualSnippet, null, 2)}\n`);
     } catch (error) {
       throw new Error(`Could not write ${configPath}: ${error instanceof Error ? error.message : String(error)}`);
     }
@@ -144,7 +278,7 @@ export function installServerEntry(slug: string, dir: string, target: UseTarget,
     return result("parse-error", `The "mcpServers" value in ${configPath} is not an object. Anvil did not rewrite the file.`, { backupPath: null });
   }
   const servers = existingServers && typeof existingServers === "object" ? (existingServers as Record<string, unknown>) : {};
-  const merged = { ...root, mcpServers: { ...servers, [slug]: entry } };
+  const merged = { ...root, mcpServers: { ...servers, [slug]: actualEntry } };
   const backupPath = backupPathFor(configPath, now);
   try {
     fs.copyFileSync(configPath, backupPath);

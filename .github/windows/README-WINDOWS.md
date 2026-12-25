@@ -1,4 +1,4 @@
-# Anvil for Windows (v0.2.7)
+# Anvil for Windows (v0.2.8)
 
 Anvil is a local desktop app that builds and verifies MCP servers with your own model API.
 Nothing is sent anywhere except the model provider you choose.
@@ -9,9 +9,9 @@ You do not need this zip to install Anvil. The release has the installers as sep
 
 | File | What it is |
 | --- | --- |
-| `Anvil-Setup.exe` | The Windows installer under a stable name. Same file as `Anvil_0.2.7_x64-setup.exe`. |
-| `Anvil_0.2.7_x64-setup.exe` | NSIS installer for Windows 10 and Windows 11 (x64). Installs for the current user and adds a Start menu entry. |
-| `Anvil_0.2.7_x64_en-US.msi` | MSI package for the same app, for managed or scripted installs. |
+| `Anvil-Setup.exe` | The Windows installer under a stable name. Same file as `Anvil_0.2.8_x64-setup.exe`. |
+| `Anvil_0.2.8_x64-setup.exe` | NSIS installer for Windows 10 and Windows 11 (x64). Installs for the current user and adds a Start menu entry. |
+| `Anvil_0.2.8_x64_en-US.msi` | MSI package for the same app, for managed or scripted installs. |
 | `anvil-windows.zip` | The NSIS installer, the MSI, a portable copy and this README. |
 
 The portable copy is `portable/Anvil.exe` plus `portable/server/`. Keep the `server` folder next to
@@ -23,7 +23,7 @@ choose **More info**, then **Run anyway**.
 
 ## Install and run
 
-1. Run `Anvil-Setup.exe` (or `Anvil_0.2.7_x64-setup.exe`) and follow the installer.
+1. Run `Anvil-Setup.exe` (or `Anvil_0.2.8_x64-setup.exe`) and follow the installer.
 2. Open **Anvil** from the Start menu.
 3. The window opens maximized, with the normal Windows title bar and no sidebar. A dark
    "Starting Anvil…" screen appears at once. The window then opens the app with one toolbar row
@@ -48,6 +48,14 @@ downloads it if it is missing.
 ## In-app updates
 
 On launch, and when you press **Check for updates** on the Model API screen, Anvil asks GitHub for the latest release. If a newer version exists, a small bar under the toolbar says "Anvil <version> is ready" with the size and an **Update** button. Press **Update** to download the installer (you see a progress bar and can press **Cancel**). Anvil checks the file, runs it silently, closes, and opens the new version by itself. Your servers, models and keys stay in `%USERPROFILE%\Anvil` and in Windows Credential Manager. Anvil never installs an update unless you press **Update**.
+
+## What changed in v0.2.8
+
+- **Use this server works for keyed servers too.** The entry written to Claude Desktop, Cursor or VS Code now has an `env` block with the server's saved keys, read from Anvil's saved key store. The real key is written only into that app's config file and never into logs. The copyable entry shows the variable name with a masked value, and a plain line says the real key is written into the entry.
+- If a required key is not saved yet, one plain line names the missing key and Anvil still writes the entry without it.
+- **Export** on a built server (on its Servers row and on the Tools page) writes one zip next to its folder: `<slug>-export.zip` in your Anvil `servers` folder. It holds the server source, manifest, tools, tests and docs, with no keys, no dependencies and no build output.
+- **Import** on the Servers list takes such a zip. Anvil installs and builds it, then adds it as a new server marked `imported`. If a server with that name already exists, the new folder gets a fresh name such as `<slug>-2`. A bad or unrelated zip shows one plain line and creates nothing. Imported servers open, list tools and work with **Use this server** like any other server.
+- The toolbar, dark look, one-line build status and page layout are unchanged. The test suite adds SSR checks for the masked env line and the export and import buttons.
 
 ## What changed in v0.2.7
 
