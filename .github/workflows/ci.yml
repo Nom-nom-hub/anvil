@@ -170,11 +170,11 @@ jobs:
           - ``Anvil_${version}_x64_en-US.msi`` - MSI package for managed or scripted installs.
           - ``anvil-windows.zip`` - the installer, the MSI, a portable folder (``Anvil.exe`` plus its ``server`` folder) and ``README.md`` with install steps.
 
-          Changes in this build (v0.3.3):
-          - Fixed missing project template files on Windows: every template is embedded in Anvil.exe, a startup self-check restores missing files, and the error screen names what is missing and offers Repair. Fresh install and update checks now compare the shipped template list with the installed list.
-          - Fixed missing tool files during a build: each tool is saved under the exact name src/registry.ts imports, drifted or missing tool files are repaired from the spec without a retry, every relative import under src/ is a hard gate, and a repeated error stops the build with the missing file and project folder named plainly.
-          - Fixed bare "Connection closed" errors: Test this server and the build's own server startup check show the real stderr and exit code, and a generated server must start and answer tools/list before a build is called done.
-          - Includes all v0.3.2 changes: strict output schemas, 32 MB briefs, and the Working claims. No other new features; the pages, toolbar and dark look stay as they are.
+          Changes in this build (v0.3.4):
+          - The live build feed is now a full-width panel at the bottom of the build screen with real reading height (and most of the height on a narrow window). It follows new lines by itself; scrolling up shows Jump to latest, and pressing it or scrolling back to the bottom resumes following. A finished or failed build keeps the feed where it is. The dark look, colours and toolbar are unchanged.
+          - Model requests and build waits have no time limit. While waiting, the feed header shows a plain running timer (Working, 12m 40s) and a Stop button; only Stop cancels the active model request or child command. A request that dies on its own shows the real reason once. The 60-second limit stays only on Test this server.
+          - Add a tool accepts fenced blocks, prose around the file, one file or a whole patch, and files whose first line is not an import. The request states the exact format; hyphenated names become snake_case; parse failures make up to three more real model calls with the parse error and quoted failed reply. If all three retries fail, it says plainly what the model sent back and keeps the old files until Save.
+          - Includes all v0.3.3 changes: embedded templates with restore and Repair, exact tool paths with repair and hard import gates, and real stdio startup and tools/list errors.
 
           The build is unsigned. Windows SmartScreen may warn the first time: choose More info, then Run anyway.
 
