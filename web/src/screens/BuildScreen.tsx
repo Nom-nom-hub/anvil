@@ -255,6 +255,11 @@ export function BuildScreen(props: BuildScreenProps) {
                         <span className="fa-t">{offset(item.at)}</span>
                         <span className="fa-tag">{KIND_TAG[item.kind]}</span>
                         <span className="fa-title">{item.title}</span>
+                        {item.untrusted ? (
+                          <span className="untrusted-chip" title="This result contains text that looks like instructions. It was wrapped as untrusted data before the model saw it.">
+                            Untrusted text in result
+                          </span>
+                        ) : null}
                         {item.durationMs !== undefined ? <span className="fa-dur">{formatDuration(item.durationMs)}</span> : null}
                       </div>
                       {item.kind === "write" || item.kind === "result" ? <div className="fa-path">{item.text}</div> : null}
