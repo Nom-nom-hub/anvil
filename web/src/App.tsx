@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ActivityEntry, BuildEvent, BuildMetrics, BuildStepState, FeedItem, McpTool, PackageData, PublicConfig, ServerMeta } from "./api";
 import { api, del, post } from "./api";
-import { Icon } from "./highlight";
 import { BuildScreen } from "./screens/BuildScreen";
 import { ConnectScreen } from "./screens/ConnectScreen";
 import { ServersScreen } from "./screens/ServersScreen";
@@ -18,6 +17,26 @@ const TITLES: Record<Screen, string> = {
   tests: "Inspector & tests",
   ship: "Package",
   connect: "Model API",
+};
+
+// The only navigation in the app: one plain-text tab row in the top toolbar.
+const TABS: Array<{ target: Screen; label: string }> = [
+  { target: "build", label: "New server" },
+  { target: "servers", label: "Servers" },
+  { target: "tools", label: "Tools" },
+  { target: "tests", label: "Inspector & tests" },
+  { target: "ship", label: "Package" },
+  { target: "connect", label: "Model API" },
+];
+
+// Real OS window title for each screen. The app draws no title bar of its own.
+const WINDOW_TITLES: Record<Screen, string> = {
+  build: "Anvil — new server",
+  servers: "Anvil — servers",
+  tools: "Anvil — tools",
+  tests: "Anvil — inspector & tests",
+  ship: "Anvil — package",
+  connect: "Anvil — model API",
 };
 
 const STEP_DEFS: Array<{ key: BuildStepState["key"]; label: string }> = [
@@ -166,6 +185,18 @@ export function App() {
     window.history.replaceState(null, "", `#${next}`);
   }, []);
 
+  // Keep the real OS window title in step with the open screen.
+  useEffect(() => {
+    const title = WINDOW_TITLES[screen];
+    document.title = title;
+    try {
+      const shell = (window as unknown as { __TAURI__?: { core?: { invoke?: (cmd: string, args?: Record<string, unknown>) => unknown } } }).__TAURI__;
+      shell?.core?.invoke?.("set_window_title", { title });
+    } catch {
+      /* no desktop shell (plain browser) */
+    }
+  }, [screen]);
+
   const startBuild = useCallback(async () => {
     if (building) return;
     const text = brief.trim();
@@ -307,123 +338,46 @@ export function App() {
     }
   }, [activeSlug]);
 
-  const topPill = useMemo((): { cls: string; text: string } => {
-    switch (screen) {
-      case "build":
-        if (buildStatus === "running") return { cls: "run", text: "Building" };
-        if (buildStatus === "ready") return { cls: "ok", text: "Ready" };
-        if (buildStatus === "needs_review") return { cls: "warn", text: "Needs review" };
-        if (buildStatus === "failed") return { cls: "bad", text: "Failed" };
-        return { cls: "", text: "Ready" };
-      case "servers":
-        return { cls: "", text: `${servers.length} server${servers.length === 1 ? "" : "s"}` };
-      case "tools":
-        return { cls: "ok", text: `${tools.length} tool${tools.length === 1 ? "" : "s"}` };
-      case "tests":
-        if (!meta?.tests) return { cls: "", text: "No runs yet" };
-        return meta.tests.ok ? { cls: "ok", text: `${meta.tests.passed} passed` } : { cls: "warn", text: `${meta.tests.failed} failed` };
-      case "ship":
-        if (!pkg) return { cls: "", text: meta ? "Checking" : "Ready" };
-        return pkg.checks.every((check) => check.ok) ? { cls: "ok", text: "Ready" } : { cls: "warn", text: "Needs attention" };
-      case "connect":
-        if (!config?.configured) return { cls: "warn", text: "Not connected" };
-        return config.lastTest?.ok ? { cls: "ok", text: "Connected" } : { cls: "warn", text: "Not tested" };
-    }
-  }, [screen, buildStatus, servers.length, tools.length, meta, pkg, config]);
+  // Engine status shown at the right end of the toolbar: ready, starting, or an error.
+  const engine = useMemo((): { dot: string; text: string; title: string } => {
+    if (loadError) return { dot: "bad", text: "Backend offline", title: loadError };
+    if (!config) return { dot: "warn", text: "Starting…", title: "Loading model settings" };
+    if (!config.configured) return { dot: "bad", text: "No model", title: "Set up Model API" };
+    const name = config.label ?? "Model";
+    const model = config.model ? ` · ${config.model}` : "";
+    if (config.lastTest?.ok) return { dot: "ok", text: `Ready · ${name}${model}`, title: "Model connected. Open Model API" };
+    return { dot: "warn", text: `Not tested · ${name}${model}`, title: "Model not tested yet. Open Model API" };
+  }, [config, loadError]);
 
-  const chip = useMemo(() => {
-    if (!config?.configured) return { dot: "bad", label: "No model", model: "Set up Model API" };
-    return {
-      dot: config.lastTest?.ok ? "ok" : "warn",
-      label: config.label ?? "Model",
-      model: config.model ?? "",
-    };
-  }, [config]);
-
-  const titleSlug = meta?.slug ?? buildSlug ?? activeSlug ?? "new-server";
   const buildFiles = buildSlug && meta?.slug === buildSlug ? meta.files : [];
   const navTools = tools.length || meta?.tools.length || 0;
 
-  const navButton = (target: Screen, icon: string, label: string, tag?: string) => (
-    <button className={`nav-btn${screen === target ? " on" : ""}`} type="button" onClick={() => go(target)}>
-      <Icon name={icon} />
-      {label}
-      {tag ? <span className="tag">{tag}</span> : null}
-    </button>
-  );
-
   return (
     <div className="win">
-      <div className="titlebar">
-        <div className="tb-l">
-          <span className="tb-title">
-            <b>Anvil</b> <span className="tb-sep">/</span> {titleSlug}
-          </span>
-        </div>
-        <div className="tb-controls">
-          <button title="Minimize" type="button" tabIndex={-1}>
-            <svg className="ic" viewBox="0 0 24 24"><path d="M5 12h14" /></svg>
-          </button>
-          <button title="Maximize" type="button" tabIndex={-1}>
-            <svg className="ic" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="1.5" /></svg>
-          </button>
-          <button className="x" title="Close" type="button" tabIndex={-1}>
-            <svg className="ic" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18" /></svg>
-          </button>
-        </div>
-      </div>
+      <header className="toolbar">
+        <nav className="nav-tabs" aria-label="Main navigation">
+          {TABS.map((tab) => (
+            <button
+              key={tab.target}
+              type="button"
+              className={`nav-tab${screen === tab.target ? " on" : ""}`}
+              aria-current={screen === tab.target ? "page" : undefined}
+              onClick={() => go(tab.target)}
+            >
+              {tab.label}
+              {tab.target === "servers" && servers.length > 0 ? <span className="nav-tab-count">{servers.length}</span> : null}
+              {tab.target === "tools" && navTools > 0 ? <span className="nav-tab-count">{navTools}</span> : null}
+            </button>
+          ))}
+        </nav>
+        <button className="engine" id="engineStatus" type="button" title={engine.title} onClick={() => go("connect")}>
+          <span className={`dot ${engine.dot}`} />
+          <span className="engine-text">{engine.text}</span>
+        </button>
+      </header>
 
       <div className="app">
-        <aside className="side">
-          <nav className="nav">
-            <div className="nav-h">BUILD</div>
-            {navButton("build", "plus", "New server")}
-            {navButton("servers", "server", "Servers", String(servers.length))}
-            <div className="nav-h">INSPECT</div>
-            {navButton("tools", "tools", "Tools", navTools > 0 ? String(navTools) : undefined)}
-            {navButton("tests", "flask", "Inspector & tests")}
-            <div className="nav-h">SHIP</div>
-            {navButton("ship", "box", "Package")}
-            {navButton("connect", "plug", "Model API")}
-          </nav>
-          <div className="side-foot">
-            <button className="model-chip" type="button" title="Model connection" onClick={() => go("connect")}>
-              <span className={`dot ${chip.dot}`} />
-              <div>
-                <b>{chip.label}</b>
-                <span>{chip.model}</span>
-              </div>
-              <Icon name="chev" />
-            </button>
-          </div>
-        </aside>
-
         <main className="main">
-          <div className="topbar">
-            <h1 id="topTitle">{TITLES[screen]}</h1>
-            <span className={`pill ${topPill.cls}`} id="topPill">
-              <i />
-              {topPill.text}
-            </span>
-            <div className="sp" />
-            <button
-              className="btn ghost sm"
-              id="ctaGhost"
-              type="button"
-              onClick={() => {
-                go("tests");
-                if (activeSlugRef.current) void runTests();
-              }}
-            >
-              <Icon name="flask" />
-              Run tests
-            </button>
-            <button className="btn sm" id="ctaShip" type="button" onClick={() => go("ship")}>
-              <Icon name="box" />
-              Export bundle
-            </button>
-          </div>
-
           <div className="content">
             {loadError ? (
               <div className="card" style={{ marginBottom: 14 }}>
