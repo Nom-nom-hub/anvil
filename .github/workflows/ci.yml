@@ -21,7 +21,7 @@ jobs:
       - run: npm test
   test-windows:
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 40
     env:
       ANVIL_HOME: D:\a\anvil-ci
     steps:
@@ -30,9 +30,17 @@ jobs:
         with:
           node-version: 22
           cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
       - run: npm ci
       - run: npm run typecheck
       - run: npm run build
+      - name: Stage the bundled backend for the desktop shell
+        run: npm run bundle:server
+      - name: Rust shell tests (server folder lookup, URL building)
+        run: cargo test --manifest-path src-tauri/Cargo.toml --lib
       - run: npm test
   release-windows:
     needs: test-windows
@@ -59,8 +67,74 @@ jobs:
         run: npm run build
       - name: Bundle backend and node.exe for the desktop app
         run: npm run bundle:server
+      - name: Check bundled server files before the desktop build
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $server = "src-tauri/server"
+          $required = @(
+            "node.exe",
+            "dist-server/server/index.js",
+            "web/dist/index.html",
+            "web/dist/shell.html",
+            "node_modules/@modelcontextprotocol/sdk/package.json"
+          )
+          foreach ($rel in $required) {
+            $path = Join-Path $server $rel
+            if (-not (Test-Path -PathType Leaf $path)) { throw "Bundled server file is missing: $path" }
+            Write-Host "OK bundled: $rel"
+          }
+          $nodeVersion = & (Join-Path $server "node.exe") --version
+          Write-Host "Bundled node.exe version: $nodeVersion"
+      - name: Rust shell tests (server folder lookup, URL building)
+        run: cargo test --manifest-path src-tauri/Cargo.toml --lib
       - name: Build Tauri app (NSIS, MSI, exe)
         run: npm run tauri build
+      - name: Verify installers contain the server folder
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $bundle = "src-tauri/target/release/bundle"
+          $setup = Get-ChildItem "$bundle/nsis/*.exe" | Select-Object -First 1
+          $msi = Get-ChildItem "$bundle/msi/*.msi" | Select-Object -First 1
+          $required = @(
+            "server/node.exe",
+            "server/dist-server/server/index.js",
+            "server/web/dist/index.html",
+            "server/web/dist/shell.html",
+            "server/node_modules/@modelcontextprotocol/sdk/package.json"
+          )
+          function Test-ServerFolder([string]$root, [string]$label) {
+            foreach ($rel in $required) {
+              $path = Join-Path $root $rel
+              if (-not (Test-Path -PathType Leaf $path)) { throw "$label does not contain $rel" }
+            }
+            Write-Host "OK $label contains the server folder ($($required.Count) files checked)"
+          }
+          # 1. NSIS installer: silent install for the current user into a temp folder.
+          $nsisDir = Join-Path $env:RUNNER_TEMP "anvil-nsis-check"
+          Remove-Item -Recurse -Force $nsisDir -ErrorAction SilentlyContinue
+          $proc = Start-Process $setup.FullName -ArgumentList "/S", "/D=$nsisDir" -Wait -PassThru
+          Write-Host "NSIS installer exit code: $($proc.ExitCode)"
+          $nsisExe = Get-ChildItem $nsisDir -Recurse -Filter "Anvil.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $nsisExe) {
+            $defaultDir = Join-Path $env:LOCALAPPDATA "Anvil"
+            $nsisExe = Get-ChildItem $defaultDir -Recurse -Filter "Anvil.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
+          }
+          if (-not $nsisExe) { throw "The NSIS installer did not put Anvil.exe on disk." }
+          Write-Host "NSIS install folder: $($nsisExe.DirectoryName)"
+          Test-ServerFolder $nsisExe.DirectoryName "The NSIS install"
+          # 2. MSI package: administrative install extracts the payload.
+          $msiDir = Join-Path $env:RUNNER_TEMP "anvil-msi-check"
+          Remove-Item -Recurse -Force $msiDir -ErrorAction SilentlyContinue
+          $proc = Start-Process msiexec.exe -ArgumentList "/a", "`"$($msi.FullName)`"", "/qn", "TARGETDIR=`"$msiDir`"" -Wait -PassThru
+          Write-Host "MSI administrative install exit code: $($proc.ExitCode)"
+          if ($proc.ExitCode -ne 0) { throw "MSI administrative install failed with exit code $($proc.ExitCode)" }
+          $msiNode = Get-ChildItem $msiDir -Recurse -Filter "node.exe" -ErrorAction SilentlyContinue |
+            Where-Object { $_.Directory.Name -eq "server" } | Select-Object -First 1
+          if (-not $msiNode) { throw "The MSI payload does not contain server\node.exe." }
+          Write-Host "MSI payload server folder: $($msiNode.DirectoryName)"
+          Test-ServerFolder $msiNode.DirectoryName "The MSI payload"
       - name: Package anvil-windows.zip
         shell: pwsh
         run: |
@@ -82,6 +156,9 @@ jobs:
           "SHA256 $hash" | Out-File -Encoding ascii "anvil-windows.zip.sha256.txt"
           Get-Item "anvil-windows.zip" | Select-Object Name, Length
           Get-ChildItem $out | Select-Object Name
+      - name: Launch check (portable Anvil.exe opens a window and its backend answers)
+        shell: pwsh
+        run: ./.github/windows/launch-check.ps1 -PortableDir "dist/windows/portable"
       - name: Publish GitHub release
         shell: pwsh
         env:
@@ -99,11 +176,14 @@ jobs:
           - the MSI package
           - a portable folder (`Anvil.exe` plus its `server` folder)
 
-          Changes in this build:
-          - A live activity feed while a build runs: model thinking and text, tool calls, file writes, commands and results, timings, and every attempt when a build fails.
-          - No 8000-character limit on the server brief.
-          - Generous model and build timeouts: a slow model call is only stopped when it sends nothing at all for a long time.
-          - Delete a server from the Servers screen, with a confirm step that removes only its folder under the Anvil data folder.
+          Changes in this build (v0.2.2 hotfix):
+          - The window opens at once with a dark "Starting Anvil" screen owned by the app. It moves to the app only after the local server answers /api/health.
+          - The shell waits up to 3 minutes for the server and shows how long it has waited. It never sends the window to an address that is not ready.
+          - If the server cannot start, the window shows a plain message, the log file path, and Retry and Quit buttons.
+          - If the server stops during the wait, the shell starts it again on a fresh port, up to 2 times.
+          - The server folder is found next to the installed app, next to the exe, or in the portable folder.
+          - Server output and startup steps go to ``%USERPROFILE%\Anvil\logs\backend.log``.
+          - Still included from v0.2.1: live activity feed, no brief length limit, generous timeouts, delete server on the Servers screen.
 
           The build is unsigned. Windows SmartScreen may warn the first time: choose More info, then Run anyway.
 
