@@ -87,6 +87,7 @@ export interface ServerMeta {
   spec: ServerSpec;
   files: string[];
   secretName: string;
+  newTools?: string[];
   lastError?: string;
 }
 
@@ -255,6 +256,50 @@ export interface HealState {
   pending: PendingHealSummary | null;
   lastFix: HealLastFix | null;
   saved: SavedHealFix[];
+}
+
+export interface PendingAddTool {
+  tool: string;
+  title: string;
+  description: string;
+  file: string;
+  beforeVersion: string;
+  afterVersion: string;
+  line: string;
+  callLine: string;
+  needsKey: boolean;
+  missingKey?: string;
+  responseText?: string;
+  untrusted: boolean;
+  createdAt: string;
+}
+
+export interface AddToolLast {
+  ok: boolean;
+  tool?: string;
+  line: string;
+  callLine?: string;
+  missingKey?: string;
+  untrusted?: boolean;
+  at: string;
+}
+
+export interface SavedAddedTool {
+  id: string;
+  at: string;
+  tool: string;
+  file: string;
+  fromVersion: string;
+  toVersion: string;
+  logFile: string;
+}
+
+export interface AddToolState {
+  slug: string;
+  pending: PendingAddTool | null;
+  last: AddToolLast | null;
+  added: string[];
+  saved: SavedAddedTool[];
 }
 
 export interface BuildView {

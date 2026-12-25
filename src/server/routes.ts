@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { STEP_DEFS, buildManager } from "./build/pipeline.js";
 import { templatesHealth } from "./build/templates.js";
+import { addTool, getAddToolState, saveAddedTool } from "./add-tool.js";
 import { checkServer, fixServer, getHealState, saveFix, undoFix } from "./heal.js";
 import { runProjectTests } from "./build/verify.js";
 import { callMcpTool, listMcpTools } from "./mcp.js";
@@ -331,6 +332,35 @@ async function handleApi(req: IncomingMessage, res: ServerResponse, url: URL): P
       sendJson(res, 200, installServerEntry(slug, dir, body.target));
     } catch (error) {
       throw new HttpError(400, error instanceof Error ? error.message : "The server config could not be written.");
+    }
+    return;
+  }
+
+  if (method === "GET" && action === "add-tool" && extra === "") {
+    getServer(slug);
+    sendJson(res, 200, getAddToolState(slug));
+    return;
+  }
+
+  if (method === "POST" && action === "add-tool" && extra === "") {
+    getServer(slug);
+    const body = await readJsonBody(req, 200_000);
+    const sentence = str(body.sentence, "sentence");
+    try {
+      sendJson(res, 200, await addTool(slug, sentence));
+    } catch (error) {
+      throw new HttpError(400, error instanceof Error ? error.message : "The new tool could not be added.");
+    }
+    return;
+  }
+
+  if (method === "POST" && action === "add-tool" && extra === "save") {
+    getServer(slug);
+    await readJsonBody(req);
+    try {
+      sendJson(res, 200, await saveAddedTool(slug));
+    } catch (error) {
+      throw new HttpError(400, error instanceof Error ? error.message : "The new tool could not be saved.");
     }
     return;
   }
