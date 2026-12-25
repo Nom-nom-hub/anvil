@@ -14,6 +14,7 @@ import { anvilHome, serversDir } from "./paths.js";
 import { deleteServer, getServer, listServers, resolveProjectDir, updateServerAfterTest } from "./projects.js";
 import { PROVIDER_DEFS } from "./providers/index.js";
 import type { ProviderId } from "./providers/types.js";
+import { exportServer, importServerZip } from "./server-transfer.js";
 import { buildConnect, buildZip, dockerAvailable, dockerBuildImage, npmPack, releaseChecks } from "./ship.js";
 import { checkForUpdate, updateManager } from "./update.js";
 import { guardUntrusted } from "./untrusted.js";
@@ -39,16 +40,20 @@ export function sendJson(res: ServerResponse, status: number, body: unknown): vo
   res.end(payload);
 }
 
-async function readJsonBody(req: IncomingMessage, limit = 1_000_000): Promise<Record<string, unknown>> {
+async function readRawBody(req: IncomingMessage, limit: number): Promise<Buffer> {
   const chunks: Buffer[] = [];
   let size = 0;
   for await (const chunk of req) {
     const buffer = typeof chunk === "string" ? Buffer.from(chunk) : (chunk as Buffer);
     size += buffer.length;
-    if (size > limit) throw new HttpError(413, "Request body is too large.");
+    if (size > limit) throw new HttpError(413, "The upload is too large.");
     chunks.push(buffer);
   }
-  const raw = Buffer.concat(chunks).toString("utf8").trim();
+  return Buffer.concat(chunks);
+}
+
+async function readJsonBody(req: IncomingMessage, limit = 1_000_000): Promise<Record<string, unknown>> {
+  const raw = (await readRawBody(req, limit)).toString("utf8").trim();
   if (!raw) return {};
   try {
     const parsed = JSON.parse(raw) as unknown;
@@ -246,6 +251,17 @@ async function handleApi(req: IncomingMessage, res: ServerResponse, url: URL): P
     return;
   }
 
+  // Import an Anvil export zip. The zip is validated before anything is created.
+  if (method === "POST" && pathname === "/api/servers/import") {
+    const zip = await readRawBody(req, 40 * 1024 * 1024);
+    try {
+      sendJson(res, 200, await importServerZip(zip));
+    } catch (error) {
+      throw new HttpError(400, error instanceof Error ? error.message : "The server could not be imported.");
+    }
+    return;
+  }
+
   const serverMatch = pathname.match(/^\/api\/servers\/([a-z0-9][a-z0-9-]{1,47})(?:\/([a-z-]+))?(?:\/(.+))?$/);
   if (!serverMatch) {
     sendJson(res, 404, { error: "Not found." });
@@ -325,11 +341,11 @@ async function handleApi(req: IncomingMessage, res: ServerResponse, url: URL): P
   }
 
   if (method === "POST" && action === "use" && extra === "") {
-    const { dir } = getServer(slug);
+    const { dir, meta } = getServer(slug);
     const body = await readJsonBody(req);
     if (!isUseTarget(body.target)) throw new HttpError(400, "target must be claude, cursor or vscode.");
     try {
-      sendJson(res, 200, installServerEntry(slug, dir, body.target));
+      sendJson(res, 200, installServerEntry(slug, dir, body.target, { meta }));
     } catch (error) {
       throw new HttpError(400, error instanceof Error ? error.message : "The server config could not be written.");
     }
@@ -419,6 +435,18 @@ async function handleApi(req: IncomingMessage, res: ServerResponse, url: URL): P
       })(),
       dockerAvailable: docker,
     });
+    return;
+  }
+
+  // Portable export: one zip next to the server folder with source, manifest and tools only.
+  if (method === "POST" && action === "export" && extra === "") {
+    const { dir, meta } = getServer(slug);
+    await readJsonBody(req);
+    try {
+      sendJson(res, 200, exportServer(slug, dir, meta));
+    } catch (error) {
+      throw new HttpError(400, error instanceof Error ? error.message : "The server could not be exported.");
+    }
     return;
   }
 
