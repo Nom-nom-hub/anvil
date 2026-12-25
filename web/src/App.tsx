@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { BuildEvent, BuildMetrics, BuildStepState, LogEntry, McpTool, PackageData, PublicConfig, ServerMeta } from "./api";
-import { api, post } from "./api";
+import type { ActivityEntry, BuildEvent, BuildMetrics, BuildStepState, FeedItem, McpTool, PackageData, PublicConfig, ServerMeta } from "./api";
+import { api, del, post } from "./api";
 import { Icon } from "./highlight";
 import { BuildScreen } from "./screens/BuildScreen";
 import { ConnectScreen } from "./screens/ConnectScreen";
@@ -55,7 +55,7 @@ export function App() {
   const [securityReview, setSecurityReview] = useState(true);
   const [building, setBuilding] = useState(false);
   const [steps, setSteps] = useState<BuildStepState[]>(STEP_DEFS.map((step) => ({ ...step, status: "pending" })));
-  const [logs, setLogs] = useState<LogEntry[]>([]);
+  const [feed, setFeed] = useState<FeedItem[]>([]);
   const [metrics, setMetrics] = useState<BuildMetrics>(EMPTY_METRICS);
   const [buildStatus, setBuildStatus] = useState<"idle" | "running" | "ready" | "needs_review" | "failed">("idle");
   const [buildSlug, setBuildSlug] = useState<string | null>(null);
@@ -173,7 +173,7 @@ export function App() {
     if (text.length < 10) {
       setBuildStatus("idle");
       setBuildError(null);
-      setLogs([{ level: "warn", text: "Describe what the server should do first (at least 10 characters).", at: startedAt }]);
+      setFeed([{ seq: 0, at: startedAt, kind: "log", level: "warn", title: "", text: "Describe what the server should do first (at least 10 characters)." }]);
       return;
     }
     eventSourceRef.current?.close();
@@ -186,7 +186,7 @@ export function App() {
     setBuildEndedAt(null);
     setNow(startedAt);
     setSteps(STEP_DEFS.map((step) => ({ ...step, status: "pending" })));
-    setLogs([{ level: "dim", text: "starting build…", at: startedAt }]);
+    setFeed([{ seq: 0, at: startedAt, kind: "log", level: "dim", title: "", text: "starting build…" }]);
     setMetrics(EMPTY_METRICS);
 
     try {
@@ -201,7 +201,18 @@ export function App() {
           return;
         }
         if (event.type === "log") {
-          setLogs((previous) => [...previous, { level: event.level, text: event.text, at: event.at }]);
+          setFeed((previous) => [...previous, { seq: event.seq, at: event.at, kind: "log", level: event.level, title: "", text: event.text }]);
+        } else if (event.type === "activity") {
+          const entry: ActivityEntry = event.entry;
+          setFeed((previous) => {
+            const index = entry.callId !== undefined ? previous.findIndex((item) => item.callId === entry.callId) : -1;
+            if (index >= 0) {
+              const next = [...previous];
+              next[index] = { ...next[index], ...entry, seq: next[index].seq, at: next[index].at };
+              return next;
+            }
+            return [...previous, { ...entry }];
+          });
         } else if (event.type === "step") {
           setSteps((previous) => previous.map((step) => (step.key === event.step.key ? event.step : step)));
         } else if (event.type === "metrics") {
@@ -227,7 +238,7 @@ export function App() {
           setBuilding(false);
           setBuildEndedAt(Date.now());
           setBuildStatus((previous) => (previous === "running" ? "failed" : previous));
-          setLogs((previous) => [...previous, { level: "error", text: "Lost the connection to the build event stream. Check that the Anvil backend is still running.", at: Date.now() }]);
+          setFeed((previous) => [...previous, { seq: Date.now(), at: Date.now(), kind: "log", level: "error", title: "", text: "Lost the connection to the build event stream. Check that the Anvil backend is still running." }]);
         }
       };
     } catch (error) {
@@ -236,7 +247,7 @@ export function App() {
       setBuildEndedAt(Date.now());
       const message = error instanceof Error ? error.message : "The build could not start.";
       setBuildError(message);
-      setLogs((previous) => [...previous, { level: "error", text: message, at: Date.now() }]);
+      setFeed((previous) => [...previous, { seq: Date.now(), at: Date.now(), kind: "log", level: "error", title: "", text: message }]);
     }
   }, [brief, building, securityReview, refreshServers, loadServer]);
 
@@ -265,6 +276,27 @@ export function App() {
     },
     [loadServer, go],
   );
+
+  const removeServer = useCallback(async (slug: string): Promise<void> => {
+    await del<{ ok: boolean; slug: string }>(`/api/servers/${slug}`);
+    setServers((previous) => previous.filter((server) => server.slug !== slug));
+    if (buildSlugRef.current === slug) {
+      buildSlugRef.current = null;
+      setBuildSlug(null);
+    }
+    if (activeSlugRef.current === slug) {
+      activeSlugRef.current = null;
+      setActiveSlug(null);
+      setMeta(null);
+      setTools([]);
+      setPkg(null);
+      try {
+        window.localStorage.removeItem("anvil.active");
+      } catch {
+        // Storage disabled: nothing to clear.
+      }
+    }
+  }, []);
 
   useEffect(() => {
     if (!activeSlug) {
@@ -410,7 +442,7 @@ export function App() {
                 securityReview={securityReview}
                 setSecurityReview={setSecurityReview}
                 steps={steps}
-                logs={logs}
+                feed={feed}
                 metrics={metrics}
                 status={buildStatus}
                 building={building}
@@ -425,7 +457,7 @@ export function App() {
               />
             ) : null}
 
-            {screen === "servers" ? <ServersScreen servers={servers} serversDir={serversDir} onOpen={openServer} onNew={() => go("build")} /> : null}
+            {screen === "servers" ? <ServersScreen servers={servers} serversDir={serversDir} onOpen={openServer} onDelete={removeServer} onNew={() => go("build")} /> : null}
 
             {screen === "tools" ? <ToolsScreen meta={meta} tools={tools} loading={toolsLoading} error={toolsError} onGo={go} /> : null}
 
@@ -460,4 +492,3 @@ export function App() {
     </div>
   );
 }
-
