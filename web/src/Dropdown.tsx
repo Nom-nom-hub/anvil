@@ -245,6 +245,9 @@ export function ModelPicker({ id, value, options, onType, onPick, placeholder, d
         value={value}
         placeholder={placeholder}
         onChange={(event) => onType(event.target.value)}
+        onClick={() => {
+          if (!state.open) openList();
+        }}
         onKeyDown={onKeyDown}
       />
       <button

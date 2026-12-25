@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import type { InspectOutcome, McpTool, ServerMeta } from "../api";
 import { post } from "../api";
+import { Dropdown } from "../Dropdown";
 import { Icon, JsonBlock, defaultArgsFromSchema } from "../highlight";
 
 export interface TestsScreenProps {
@@ -148,13 +149,14 @@ export function TestsScreen({ meta, tools, toolsError, testsRunning, testError, 
                 <div className="runrow">
                   <div className="f">
                     <label className="label" htmlFor="inspTool">Tool</label>
-                    <select id="inspTool" value={toolName} onChange={(event) => selectTool(event.target.value)}>
-                      {tools.map((tool) => (
-                        <option key={tool.name} value={tool.name}>
-                          {tool.name}
-                        </option>
-                      ))}
-                    </select>
+                    <Dropdown
+                      id="inspTool"
+                      value={toolName}
+                      options={tools.map((tool) => ({ value: tool.name, label: tool.name }))}
+                      onChange={(name) => selectTool(name)}
+                      ariaLabel="Tool"
+                      placeholder="Pick a tool"
+                    />
                   </div>
                   <button className="btn pri" id="runBtn" type="button" onClick={() => void runTool()} disabled={running || !toolName}>
                     <Icon name="play" />

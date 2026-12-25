@@ -132,6 +132,10 @@ describe("desktop app frame", () => {
     expect(connectScreen).not.toContain("<datalist");
     expect(connectScreen).not.toContain('list="model-options"');
     expect(buildScreen).toContain('id="buildModel"');
+    // The Inspector tool picker uses the same plain dropdown, not a native select.
+    expect(testsScreen).toContain('id="inspTool"');
+    expect(testsScreen).toContain("<Dropdown");
+    expect(testsScreen).not.toMatch(/<select\b/);
     expect(read("web/src/updater.ts")).toContain('/api/update/status');
     expect(read("web/src/updater.ts")).toContain('invoke("quit_app")');
     expect(css).toMatch(/\.update-bar\{/);
