@@ -1,3 +1,4 @@
+import { useState } from "react";
 import type { ServerMeta } from "../api";
 import { timeAgo } from "../api";
 import { Icon } from "../highlight";
@@ -6,6 +7,7 @@ export interface ServersScreenProps {
   servers: ServerMeta[];
   serversDir: string;
   onOpen: (slug: string) => void;
+  onDelete: (slug: string) => Promise<void>;
   onNew: () => void;
 }
 
@@ -15,7 +17,38 @@ function StatusPill({ status }: { status: ServerMeta["status"] }) {
   return <span className="pill bad"><i />Failed</span>;
 }
 
-export function ServersScreen({ servers, serversDir, onOpen, onNew }: ServersScreenProps) {
+function serverPath(serversDir: string, slug: string): string {
+  if (!serversDir) return `~/Anvil/servers/${slug}`;
+  const sep = serversDir.includes("\\") && !serversDir.includes("/") ? "\\" : "/";
+  const base = serversDir.endsWith("\\") || serversDir.endsWith("/") ? serversDir.slice(0, -1) : serversDir;
+  return `${base}${sep}${slug}`;
+}
+
+export function ServersScreen({ servers, serversDir, onOpen, onDelete, onNew }: ServersScreenProps) {
+  const [confirmSlug, setConfirmSlug] = useState<string | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+
+  const closeConfirm = () => {
+    if (deleting) return;
+    setConfirmSlug(null);
+    setDeleteError(null);
+  };
+
+  const confirmDelete = async () => {
+    if (!confirmSlug || deleting) return;
+    setDeleting(true);
+    setDeleteError(null);
+    try {
+      await onDelete(confirmSlug);
+      setConfirmSlug(null);
+    } catch (error) {
+      setDeleteError(error instanceof Error ? error.message : "The server could not be deleted.");
+    } finally {
+      setDeleting(false);
+    }
+  };
+
   return (
     <section className="screen" id="scr-servers">
       <div className="card scroll">
@@ -70,9 +103,22 @@ export function ServersScreen({ servers, serversDir, onOpen, onNew }: ServersScr
                         {timeAgo(server.lastBuildAt)}
                       </td>
                       <td style={{ textAlign: "right" }}>
-                        <button className="btn sm ghost" type="button" onClick={() => onOpen(server.slug)}>
-                          Open
-                        </button>
+                        <div className="row-actions">
+                          <button className="btn sm ghost" type="button" onClick={() => onOpen(server.slug)}>
+                            Open
+                          </button>
+                          <button
+                            className="btn sm ghost danger"
+                            type="button"
+                            aria-label={`Delete ${server.slug}`}
+                            onClick={() => {
+                              setDeleteError(null);
+                              setConfirmSlug(server.slug);
+                            }}
+                          >
+                            Delete
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   );
@@ -82,6 +128,27 @@ export function ServersScreen({ servers, serversDir, onOpen, onNew }: ServersScr
           </div>
         )}
       </div>
+
+      {confirmSlug ? (
+        <div className="modal-back" role="presentation" onClick={closeConfirm}>
+          <div className="modal" role="dialog" aria-modal="true" aria-labelledby="deleteTitle" onClick={(event) => event.stopPropagation()}>
+            <b id="deleteTitle">Delete {confirmSlug}?</b>
+            <p>
+              This removes the folder <code>{serverPath(serversDir, confirmSlug)}</code> and every file inside it from your Anvil data folder.
+              This cannot be undone.
+            </p>
+            {deleteError ? <div className="modal-err">{deleteError}</div> : null}
+            <div className="modal-actions">
+              <button className="btn sm ghost" type="button" onClick={closeConfirm} disabled={deleting}>
+                Cancel
+              </button>
+              <button className="btn sm danger-solid" id="confirmDelete" type="button" onClick={() => void confirmDelete()} disabled={deleting}>
+                {deleting ? "Deleting…" : "Delete folder"}
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
     </section>
   );
 }

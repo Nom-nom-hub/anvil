@@ -2,7 +2,16 @@ import fs from "node:fs";
 import path from "node:path";
 import { runCommand, type RunResult } from "./run.js";
 
+export type { RunResult } from "./run.js";
+
 export const TEST_RESULTS_FILE = ".anvil-test-results.json";
+
+/** Generous limits for the child commands of the build loop. Slow machines and big installs get time to finish. */
+export const BUILD_TIMEOUTS = {
+  installMs: 900_000,
+  buildMs: 300_000,
+  testMs: 300_000,
+} as const;
 
 export interface SuiteResult {
   key: string;
@@ -120,11 +129,11 @@ export function parseVitestJson(file: string): TestSummary | null {
 }
 
 export async function installProject(projectDir: string, onLine?: (line: string) => void): Promise<RunResult> {
-  return runCommand("npm", ["install", "--no-audit", "--no-fund", "--loglevel=error"], { cwd: projectDir, timeoutMs: 300_000, onLine });
+  return runCommand("npm", ["install", "--no-audit", "--no-fund", "--loglevel=error"], { cwd: projectDir, timeoutMs: BUILD_TIMEOUTS.installMs, onLine });
 }
 
 export async function buildProject(projectDir: string, onLine?: (line: string) => void): Promise<RunResult> {
-  return runCommand("npm", ["run", "build"], { cwd: projectDir, timeoutMs: 120_000, onLine });
+  return runCommand("npm", ["run", "build"], { cwd: projectDir, timeoutMs: BUILD_TIMEOUTS.buildMs, onLine });
 }
 
 export async function runProjectTests(projectDir: string, onLine?: (line: string) => void): Promise<{ result: RunResult; tests: TestSummary | null }> {
@@ -136,7 +145,7 @@ export async function runProjectTests(projectDir: string, onLine?: (line: string
   }
   const result = await runCommand("npm", ["test", "--", "--reporter=json", `--outputFile=${TEST_RESULTS_FILE}`], {
     cwd: projectDir,
-    timeoutMs: 180_000,
+    timeoutMs: BUILD_TIMEOUTS.testMs,
     onLine,
   });
   return { result, tests: parseVitestJson(resultsPath) };

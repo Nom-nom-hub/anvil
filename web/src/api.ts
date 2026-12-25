@@ -135,7 +135,7 @@ export interface BuildMetrics {
   tools: number;
   testsPassed: number;
   testsTotal: number;
-  securityFindings: number;
+  failures: number;
   attempts: number;
 }
 
@@ -145,6 +145,34 @@ export interface LogEntry {
   level: LogLevel;
   text: string;
   at: number;
+}
+
+export type ActivityKind = "phase" | "model" | "write" | "tool" | "command" | "attempt" | "result" | "info" | "error";
+
+export interface ActivityEntry {
+  seq: number;
+  at: number;
+  kind: ActivityKind;
+  status?: "run" | "ok" | "fail";
+  title: string;
+  text: string;
+  detail?: string;
+  callId?: string;
+  durationMs?: number;
+}
+
+/** One line in the live build feed: either a structured activity or a log line. */
+export interface FeedItem {
+  seq: number;
+  at: number;
+  kind: ActivityKind | "log";
+  level?: LogLevel;
+  status?: "run" | "ok" | "fail";
+  title: string;
+  text: string;
+  detail?: string;
+  callId?: string;
+  durationMs?: number;
 }
 
 export interface BuildView {
@@ -157,6 +185,7 @@ export interface BuildView {
   steps: BuildStepState[];
   metrics: BuildMetrics;
   logs: LogEntry[];
+  activity: ActivityEntry[];
   error: string | null;
   startedAt: number;
   endedAt: number | null;
@@ -167,6 +196,7 @@ export type BuildEvent =
   | { seq: number; type: "log"; level: LogLevel; text: string; at: number }
   | { seq: number; type: "step"; step: BuildStepState }
   | { seq: number; type: "metrics"; metrics: BuildMetrics }
+  | { seq: number; type: "activity"; entry: ActivityEntry }
   | { seq: number; type: "done"; status: "ready" | "needs_review" | "failed"; slug: string; error?: string };
 
 export async function api<T>(path: string, init?: RequestInit): Promise<T> {
@@ -190,6 +220,10 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
 
 export function post<T>(path: string, body: unknown): Promise<T> {
   return api<T>(path, { method: "POST", body: JSON.stringify(body) });
+}
+
+export function del<T>(path: string): Promise<T> {
+  return api<T>(path, { method: "DELETE" });
 }
 
 export function timeAgo(iso: string): string {
