@@ -259,7 +259,7 @@ export function App() {
     if (text.length < 10) {
       setBuildStatus("idle");
       setBuildError(null);
-      setFeed([{ seq: 0, at: startedAt, kind: "log", level: "warn", title: "", text: "Describe what the server should do first (at least 10 characters)." }]);
+      setFeed([{ seq: 0, at: startedAt, kind: "log", level: "warn", title: "", text: "Describe what the server should do first (at least 10 characters).", durationMs: 0 }]);
       return;
     }
     eventSourceRef.current?.close();
@@ -272,7 +272,7 @@ export function App() {
     setBuildEndedAt(null);
     setNow(startedAt);
     setSteps(STEP_DEFS.map((step) => ({ ...step, status: "pending" })));
-    setFeed([{ seq: 0, at: startedAt, kind: "log", level: "dim", title: "", text: "starting build…" }]);
+    setFeed([{ seq: 0, at: startedAt, kind: "log", level: "dim", title: "", text: "starting build…", durationMs: 0 }]);
     setMetrics(EMPTY_METRICS);
 
     try {
@@ -287,7 +287,7 @@ export function App() {
           return;
         }
         if (event.type === "log") {
-          setFeed((previous) => [...previous, { seq: event.seq, at: event.at, kind: "log", level: event.level, title: "", text: event.text }]);
+          setFeed((previous) => [...previous, { seq: event.seq, at: event.at, kind: "log", level: event.level, title: "", text: event.text, durationMs: event.durationMs ?? 0 }]);
         } else if (event.type === "activity") {
           const entry: ActivityEntry = event.entry;
           setFeed((previous) => {
@@ -324,7 +324,7 @@ export function App() {
           setBuilding(false);
           setBuildEndedAt(Date.now());
           setBuildStatus((previous) => (previous === "running" ? "failed" : previous));
-          setFeed((previous) => [...previous, { seq: Date.now(), at: Date.now(), kind: "log", level: "error", title: "", text: "Lost the connection to the build event stream. Check that the Anvil backend is still running." }]);
+          setFeed((previous) => [...previous, { seq: Date.now(), at: Date.now(), kind: "log", level: "error", title: "", text: "Lost the connection to the build event stream. Check that the Anvil backend is still running.", durationMs: 0 }]);
         }
       };
     } catch (error) {
@@ -333,7 +333,7 @@ export function App() {
       setBuildEndedAt(Date.now());
       const message = error instanceof Error ? error.message : "The build could not start.";
       setBuildError(message);
-      setFeed((previous) => [...previous, { seq: Date.now(), at: Date.now(), kind: "log", level: "error", title: "", text: message }]);
+      setFeed((previous) => [...previous, { seq: Date.now(), at: Date.now(), kind: "log", level: "error", title: "", text: message, durationMs: 0 }]);
     }
   }, [brief, building, securityReview, refreshServers, loadServer]);
 

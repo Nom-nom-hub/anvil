@@ -227,6 +227,7 @@ export interface LogEntry {
   level: LogLevel;
   text: string;
   at: number;
+  durationMs: number;
 }
 
 export type ActivityKind = "phase" | "model" | "write" | "tool" | "command" | "attempt" | "result" | "info" | "error";
@@ -240,7 +241,7 @@ export interface ActivityEntry {
   text: string;
   detail?: string;
   callId?: string;
-  durationMs?: number;
+  durationMs: number;
   untrusted?: boolean;
 }
 
@@ -255,7 +256,7 @@ export interface FeedItem {
   text: string;
   detail?: string;
   callId?: string;
-  durationMs?: number;
+  durationMs: number;
   untrusted?: boolean;
 }
 
@@ -379,7 +380,7 @@ export interface BuildView {
 }
 
 export type BuildEvent =
-  | { seq: number; type: "log"; level: LogLevel; text: string; at: number }
+  | { seq: number; type: "log"; level: LogLevel; text: string; at: number; durationMs: number }
   | { seq: number; type: "step"; step: BuildStepState }
   | { seq: number; type: "metrics"; metrics: BuildMetrics }
   | { seq: number; type: "activity"; entry: ActivityEntry }

@@ -157,9 +157,28 @@ This project was generated with Anvil. Review every tool before you expose it to
 `;
 }
 
+export interface FileWrite {
+  /** Path relative to the project folder. */
+  path: string;
+  lines: number;
+  at: number;
+  durationMs: number;
+}
+
 export interface ScaffoldResult {
   /** Files written, relative to the project folder. */
   files: string[];
+  /** One timed write record per file, in the order written. */
+  writes: FileWrite[];
+}
+
+/** Writes one file and returns its path, line count and measured write time. */
+export function writeProjectFile(projectDir: string, rel: string, content: string): FileWrite {
+  const started = Date.now();
+  const target = path.join(projectDir, rel);
+  ensureDir(path.dirname(target));
+  fs.writeFileSync(target, content, "utf8");
+  return { path: rel, lines: content.split("\n").length, at: started, durationMs: Math.max(0, Date.now() - started) };
 }
 
 /**
@@ -224,18 +243,15 @@ export function scaffoldProject(projectDir: string, spec: ServerSpec): ScaffoldR
     ),
   };
 
-  const written: string[] = [];
+  const writes: FileWrite[] = [];
   for (const [rel, content] of Object.entries(files)) {
-    const target = path.join(projectDir, rel);
-    ensureDir(path.dirname(target));
-    fs.writeFileSync(target, content, "utf8");
-    written.push(rel);
+    writes.push(writeProjectFile(projectDir, rel, content));
   }
-  return { files: written };
+  return { files: writes.map((write) => write.path), writes };
 }
 
 /** Writes src/registry.ts from the spec so every tool file is imported in a stable order. */
-export function writeRegistry(projectDir: string, spec: ServerSpec): void {
+export function writeRegistry(projectDir: string, spec: ServerSpec): FileWrite {
   const imports = spec.tools.map((tool, index) => `import tool${index} from "./tools/${tool.name}.js";`).join("\n");
   const entries = spec.tools.map((_tool, index) => `tool${index}`).join(", ");
   const content = `import type { ToolDefinition } from "./tool.js";
@@ -244,7 +260,5 @@ ${imports}
 /** Every tool in this server, in spec order. One tool per file in src/tools/. */
 export const tools: ToolDefinition[] = [${entries}];
 `;
-  const target = path.join(projectDir, "src", "registry.ts");
-  ensureDir(path.dirname(target));
-  fs.writeFileSync(target, content, "utf8");
+  return writeProjectFile(projectDir, "src/registry.ts", content);
 }

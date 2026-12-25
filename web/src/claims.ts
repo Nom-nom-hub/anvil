@@ -117,8 +117,8 @@ export const CLAIM_GROUPS: ClaimGroup[] = [
       },
       {
         title: "Every file write with its path",
-        label: "Not yet",
-        line: "Model tool calls and model file writes show their paths. Starter files are written in one Scaffold entry with a count, not one path each.",
+        label: "Working",
+        line: "Every file write has its own feed line with its path: starter files, spec, registry, docs and model writes.",
       },
       {
         title: "Every command with exit code and output",
@@ -127,8 +127,8 @@ export const CLAIM_GROUPS: ClaimGroup[] = [
       },
       {
         title: "Time for each entry",
-        label: "Not yet",
-        line: "Every entry shows a start time; model calls, commands and the MCP tools/list check also show a duration. Writes, tool calls, attempts and phases have no duration.",
+        label: "Working",
+        line: "Every feed entry shows when it started and how long it took, including writes, tool calls, attempts and phases.",
       },
       {
         title: "Every attempt and fix round",
@@ -227,8 +227,8 @@ export const CLAIM_GROUPS: ClaimGroup[] = [
       },
       {
         title: "Checksums for each file",
-        label: "Not yet",
-        line: "Release notes show one SHA-256 for anvil-windows.zip. The setup exe, its stable copy and the MSI have no checksum listed.",
+        label: "Working",
+        line: "Release notes show a SHA-256 for each of the four Windows files. The release job fails if a file is missing, empty or has no checksum line.",
       },
     ],
   },
