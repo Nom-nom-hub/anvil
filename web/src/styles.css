@@ -11,50 +11,36 @@
 }
 *{box-sizing:border-box}
 html,body{height:100%}
-body{margin:0;background:#030404;color:var(--ink);font:13.5px/1.5 var(--sans);-webkit-font-smoothing:antialiased;overflow:hidden}
+body{margin:0;background:var(--win);color:var(--ink);font:13.5px/1.5 var(--sans);-webkit-font-smoothing:antialiased;overflow:hidden}
 button,input,textarea,select{font:inherit;color:inherit}
 button{cursor:pointer}
 .ic{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;flex:none}
-.win{position:fixed;inset:14px;background:var(--win);border:1px solid var(--border);border-radius:10px;overflow:hidden;display:flex;flex-direction:column;box-shadow:0 24px 64px rgba(0,0,0,.65),0 0 0 1px rgba(255,255,255,.02) inset}
-.titlebar{height:36px;flex:none;display:flex;align-items:center;justify-content:space-between;padding:0 0 0 16px;background:var(--win);border-bottom:1px solid var(--border);font-size:12px;color:var(--muted)}
-.tb-l{display:flex;align-items:center;gap:8px}
-.tb-title b{color:var(--ink);font-weight:600}
-.tb-sep{color:var(--dim)}
-.tb-controls{display:flex;height:100%}
-.tb-controls button{width:44px;background:none;border:0;color:var(--muted);display:grid;place-items:center}
-.tb-controls button:hover{background:var(--raised);color:var(--ink)}
-.tb-controls button.x:hover{background:#c42b1c;color:#fff}
+/* The real Windows title bar is the only title bar: the app fills the whole window. */
+.win{position:fixed;inset:0;background:var(--win);overflow:hidden;display:flex;flex-direction:column}
 .app{flex:1;display:flex;min-height:0}
-.side{width:204px;flex:none;background:var(--side);border-right:1px solid var(--border);display:flex;flex-direction:column;min-height:0}
-.nav{flex:1;overflow:auto;padding:14px 8px 8px}
-.nav-h{font-size:10px;letter-spacing:.12em;color:var(--dim);padding:16px 10px 6px;font-weight:600}
-.nav-h:first-child{padding-top:2px}
-.nav-btn{width:100%;display:flex;align-items:center;gap:9px;padding:7px 10px;border:0;background:none;border-radius:6px;color:var(--muted);text-align:left;margin-bottom:1px;position:relative;font-size:13px}
-.nav-btn:hover{background:var(--raised);color:var(--ink)}
-.nav-btn.on{background:var(--raised);color:var(--ink)}
-.nav-btn.on .ic{color:var(--accent)}
-.nav-btn .tag{margin-left:auto;font-size:10.5px;color:var(--dim);font-family:var(--mono)}
-.nav-btn.on .tag{color:var(--muted)}
-.side-foot{padding:8px 8px 10px;border-top:1px solid var(--border)}
-.model-chip{display:flex;align-items:center;gap:8px;padding:7px 9px;border-radius:7px;border:0;background:none;width:100%;text-align:left}
-.model-chip:hover{background:var(--raised)}
-.model-chip .dot{width:6px;height:6px;border-radius:50%;background:var(--dim);flex:none}
-.model-chip .dot.ok{background:var(--green)}
-.model-chip .dot.warn{background:var(--amber)}
-.model-chip .dot.bad{background:var(--red)}
-.model-chip b{font-size:11.5px;font-weight:600;display:block;color:var(--ink)}
-.model-chip span{font-size:10.5px;color:var(--dim);display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:132px}
-.model-chip .ic{margin-left:auto;color:var(--dim);width:13px;height:13px}
+/* One compact toolbar row under the Windows title bar: plain text tabs, engine status on the right. */
+.toolbar{height:46px;flex:none;display:flex;align-items:stretch;gap:12px;padding:0 16px 0 10px;background:var(--win);border-bottom:1px solid var(--border)}
+.nav-tabs{flex:1;min-width:0;display:flex;align-items:stretch;gap:2px;overflow-x:auto;overflow-y:hidden;scrollbar-width:none}
+.nav-tabs::-webkit-scrollbar{display:none}
+.nav-tab{flex:none;display:inline-flex;align-items:center;gap:6px;padding:0 12px;border:0;border-bottom:2px solid transparent;border-top:2px solid transparent;background:none;color:var(--muted);font-size:13px;font-weight:500;white-space:nowrap}
+.nav-tab:hover{color:var(--ink);background:var(--raised)}
+.nav-tab.on{color:var(--ink);font-weight:600;background:var(--raised);border-bottom-color:var(--accent)}
+.nav-tab-count{font-size:10.5px;color:var(--dim);font-family:var(--mono);font-weight:500}
+.nav-tab.on .nav-tab-count{color:var(--accent)}
+.engine{flex:none;display:flex;align-items:center;gap:7px;max-width:330px;padding:0 4px;border:0;background:none;color:var(--muted);font-size:12px;white-space:nowrap}
+.engine:hover{color:var(--ink)}
+.engine .dot{width:7px;height:7px;border-radius:50%;background:var(--dim);flex:none}
+.engine .dot.ok{background:var(--green)}
+.engine .dot.warn{background:var(--amber)}
+.engine .dot.bad{background:var(--red)}
+.engine-text{overflow:hidden;text-overflow:ellipsis}
 .main{flex:1;min-width:0;display:flex;flex-direction:column;background:var(--bg);background-image:radial-gradient(700px 320px at 72% -8%,rgba(110,231,200,.055),transparent 70%)}
-.topbar{height:52px;flex:none;display:flex;align-items:center;gap:10px;padding:0 22px;border-bottom:1px solid var(--border);background:rgba(12,14,16,.7);backdrop-filter:blur(8px)}
-.topbar h1{margin:0;font-size:14.5px;font-weight:600;letter-spacing:-.005em}
 .pill{font-size:11px;padding:2px 8px;border-radius:20px;border:1px solid var(--border2);color:var(--muted);display:inline-flex;align-items:center;gap:5px;white-space:nowrap}
 .pill i{width:5px;height:5px;border-radius:50%;background:currentColor;display:inline-block}
 .pill.ok{color:var(--accent);border-color:rgba(110,231,200,.28);background:var(--accent-soft)}
 .pill.run{color:var(--accent);border-color:rgba(110,231,200,.35);background:var(--accent-soft)}
 .pill.warn{color:var(--amber);border-color:rgba(245,181,68,.3);background:var(--amber-soft)}
 .pill.bad{color:var(--red);border-color:rgba(255,107,107,.3);background:var(--red-soft)}
-.topbar .sp{flex:1}
 .btn{display:inline-flex;align-items:center;gap:6px;padding:6px 12px;border-radius:6px;border:1px solid var(--border2);background:var(--raised);color:var(--ink);font-size:12.5px;font-weight:500;text-decoration:none}
 .btn:hover{background:var(--hi);border-color:#343b44}
 .btn.pri{background:#eef1ec;border-color:#eef1ec;color:#0a0c0d;font-weight:600}
@@ -63,7 +49,7 @@ button{cursor:pointer}
 .btn.ghost:hover{background:var(--raised);color:var(--ink)}
 .btn.sm{padding:4px 10px;font-size:12px}
 .btn:disabled{opacity:.55;cursor:not-allowed}
-.content{flex:1;overflow:auto;padding:22px 22px 26px;min-height:0}
+.content{flex:1;overflow:auto;padding:22px 26px 28px;min-height:0;max-width:1500px;width:100%;margin:0 auto}
 .screen{display:block;animation:fade .14s ease}
 @keyframes fade{from{opacity:0}to{opacity:1}}
 .grid{display:grid;grid-template-columns:minmax(0,1.02fr) minmax(0,1fr);gap:14px;align-items:start}
