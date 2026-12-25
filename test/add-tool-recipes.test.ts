@@ -182,6 +182,7 @@ describe("Recipe row SSR", () => {
         modelError: null,
         onPickModel: noop,
         onBuild: noop,
+        onStop: noop,
         onGo: noop,
       }),
     );

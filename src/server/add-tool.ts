@@ -5,11 +5,13 @@ import {
   ADD_TOOL_SYSTEM_PROMPT,
   addToRegistry,
   buildAddToolPrompt,
+  buildAddToolRetryPrompt,
   cleanReason,
   collectContext,
   existingToolNames,
   parseCandidate,
   toolNeedsKey,
+  type Candidate,
 } from "./add-tool-prompt.js";
 import {
   addToolEnv,
@@ -26,7 +28,7 @@ import { callMcpTool, listMcpTools } from "./mcp.js";
 import { requireProvider } from "./model-config.js";
 import { anvilHome, readJson, writeFileAtomic } from "./paths.js";
 import { getServer, listProjectFiles, writeMeta, type ServerMeta } from "./projects.js";
-import type { Provider } from "./providers/types.js";
+import type { ChatMessage, Provider } from "./providers/types.js";
 import { guardUntrusted } from "./untrusted.js";
 
 export interface PendingAddTool {
@@ -90,6 +92,8 @@ interface StoredAddState {
 
 const pendingAdds = new Map<string, PendingInternal>();
 const SLUG_RE = /^[a-z0-9][a-z0-9-]{1,47}$/;
+/** Up to three real model retries after the first unusable reply. */
+export const ADD_TOOL_MAX_RETRIES = 3;
 
 function addStatePath(slug: string): string {
   return path.join(anvilHome(), "heals", slug, "add-tool.json");
@@ -234,28 +238,51 @@ export async function addTool(slug: string, sentenceInput: string, override?: { 
   const secretName = meta.secretName || meta.spec?.auth?.secretName || "";
 
   const bundle = override ?? requireProvider();
-  let content = "";
-  try {
-    const response = await bundle.provider.chat({
-      model: bundle.model,
-      messages: [
-        { role: "system", content: ADD_TOOL_SYSTEM_PROMPT },
-        { role: "user", content: buildAddToolPrompt(meta, sentence, collectContext(dir, existing)) },
-      ],
-      maxTokens: 8000,
-      temperature: 0.1,
-    });
-    content = response.content ?? "";
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    return failState(slug, `The model call failed while writing the new tool: ${cleanReason(message)}. The old files were kept.`);
+  const messages: ChatMessage[] = [
+    { role: "system", content: ADD_TOOL_SYSTEM_PROMPT },
+    { role: "user", content: buildAddToolPrompt(meta, sentence, collectContext(dir, existing)) },
+  ];
+  let candidate: Candidate | null = null;
+  let lastReply = "";
+  let lastReason = "";
+  let failed = false;
+
+  for (let retry = 0; retry <= ADD_TOOL_MAX_RETRIES; retry += 1) {
+    let response;
+    try {
+      response = await bundle.provider.chat({
+        model: bundle.model,
+        messages: [...messages],
+        maxTokens: 8000,
+        temperature: 0.1,
+      });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      return failState(slug, `The model call failed while writing the new tool: ${cleanReason(message)}. The old files were kept.`);
+    }
+    lastReply = response.content ?? "";
+    const parsed = parseCandidate(lastReply, existing);
+    if (parsed.ok) {
+      candidate = parsed.value;
+      break;
+    }
+    lastReason = parsed.reason;
+    if (retry === ADD_TOOL_MAX_RETRIES) {
+      failed = true;
+      break;
+    }
+    // Each retry is a real model call: the failed reply is quoted back with the parse error.
+    messages.push({ role: "assistant", content: lastReply.trim().length > 0 ? lastReply : "(empty reply)" });
+    messages.push({ role: "user", content: buildAddToolRetryPrompt(parsed.reason, lastReply) });
   }
 
-  const parsed = parseCandidate(content, existing);
-  if (!parsed.ok) {
-    return failState(slug, `The model did not return a usable new tool file: ${parsed.reason}. The old files were kept.`);
+  if (failed || !candidate) {
+    const sent = lastReply.trim().length === 0 ? "(an empty reply)" : `"${cleanReason(lastReply, 500)}"`;
+    return failState(
+      slug,
+      `The model did not return a usable new tool file after ${ADD_TOOL_MAX_RETRIES} retries: ${lastReason}. The model sent back: ${sent}. The old files were kept.`,
+    );
   }
-  const candidate = parsed.value;
   const toolRel = `src/tools/${candidate.name}.ts`;
   const registryAfter = addToRegistry(registryBefore, candidate.name);
   if (!registryAfter) {

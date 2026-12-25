@@ -89,6 +89,7 @@ export function App() {
   const [buildError, setBuildError] = useState<string | null>(null);
   const [now, setNow] = useState(Date.now());
   const eventSourceRef = useRef<EventSource | null>(null);
+  const buildIdRef = useRef<string | null>(null);
 
   const [testsRunning, setTestsRunning] = useState(false);
   const [testError, setTestError] = useState<string | null>(null);
@@ -271,6 +272,7 @@ export function App() {
     }
     eventSourceRef.current?.close();
     buildSlugRef.current = null;
+    buildIdRef.current = null;
     setBuildSlug(null);
     setBuildError(null);
     setBuilding(true);
@@ -284,6 +286,7 @@ export function App() {
 
     try {
       const { buildId } = await post<{ buildId: string }>("/api/build", { brief: text, options: { securityReview } });
+      buildIdRef.current = buildId;
       const source = new EventSource(`/api/builds/${buildId}/events`);
       eventSourceRef.current = source;
       source.onmessage = (message) => {
@@ -313,6 +316,7 @@ export function App() {
         } else if (event.type === "done") {
           source.close();
           eventSourceRef.current = null;
+          if (buildIdRef.current === buildId) buildIdRef.current = null;
           setBuilding(false);
           setBuildStatus(event.status);
           setBuildEndedAt(Date.now());
@@ -328,6 +332,7 @@ export function App() {
       source.onerror = () => {
         if (source.readyState === EventSource.CLOSED) {
           eventSourceRef.current = null;
+          if (buildIdRef.current === buildId) buildIdRef.current = null;
           setBuilding(false);
           setBuildEndedAt(Date.now());
           setBuildStatus((previous) => (previous === "running" ? "failed" : previous));
@@ -335,6 +340,7 @@ export function App() {
         }
       };
     } catch (error) {
+      buildIdRef.current = null;
       setBuilding(false);
       setBuildStatus("failed");
       setBuildEndedAt(Date.now());
@@ -343,6 +349,18 @@ export function App() {
       setFeed((previous) => [...previous, { seq: Date.now(), at: Date.now(), kind: "log", level: "error", title: "", text: message, durationMs: 0 }]);
     }
   }, [brief, building, securityReview, refreshServers, loadServer]);
+
+  // Stop is the only action that cancels a running build or its waiting model call.
+  const stopBuild = useCallback(async (): Promise<void> => {
+    const id = buildIdRef.current;
+    if (!id) return;
+    try {
+      await post<{ ok: boolean }>(`/api/builds/${id}/stop`, {});
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "The build could not be stopped.";
+      setFeed((previous) => [...previous, { seq: Date.now(), at: Date.now(), kind: "log", level: "error", title: "", text: message, durationMs: 0 }]);
+    }
+  }, []);
 
   const runTests = useCallback(async (): Promise<void> => {
     const slug = activeSlugRef.current;
@@ -512,6 +530,7 @@ export function App() {
                 modelError={modelError}
                 onPickModel={(name) => void pickModel(name)}
                 onBuild={() => void startBuild()}
+                onStop={() => void stopBuild()}
                 onGo={go}
               />
             ) : null}

@@ -8,7 +8,9 @@ export interface RunResult {
 
 export interface RunOptions {
   cwd: string;
-  timeoutMs: number;
+  /** No default limit: a build command runs until it exits or the caller aborts it. */
+  timeoutMs?: number;
+  signal?: AbortSignal;
   onLine?: (line: string) => void;
   env?: NodeJS.ProcessEnv;
 }
@@ -47,8 +49,9 @@ function childEnv(extra?: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
 }
 
 /**
- * Runs a command in a project folder, streams its output line by line and enforces a
- * timeout. npm and node are invoked through the shell on Windows because .cmd shims
+ * Runs a command in a project folder, streams its output line by line and stops it when
+ * the caller aborts or when an explicit timeout is set. With neither, it runs until the
+ * command exits. npm and node are invoked through the shell on Windows because .cmd shims
  * cannot be spawned directly.
  */
 export function runCommand(command: string, args: string[], options: RunOptions): Promise<RunResult> {
@@ -94,8 +97,7 @@ export function runCommand(command: string, args: string[], options: RunOptions)
       flush(chunk);
     });
 
-    const timer = setTimeout(() => {
-      timedOut = true;
+    const killChild = (): void => {
       try {
         child.kill("SIGKILL");
       } catch {
@@ -104,14 +106,30 @@ export function runCommand(command: string, args: string[], options: RunOptions)
       if (isWindows && child.pid) {
         spawn("taskkill", ["/pid", String(child.pid), "/T", "/F"], { windowsHide: true, stdio: "ignore" });
       }
-    }, options.timeoutMs);
+    };
+    const onAbort = (): void => killChild();
+    const cleanup = (): void => {
+      if (timer) clearTimeout(timer);
+      options.signal?.removeEventListener("abort", onAbort);
+    };
+    const timer =
+      options.timeoutMs !== undefined
+        ? setTimeout(() => {
+            timedOut = true;
+            killChild();
+          }, options.timeoutMs)
+        : undefined;
+    if (options.signal) {
+      if (options.signal.aborted) onAbort();
+      else options.signal.addEventListener("abort", onAbort, { once: true });
+    }
 
     child.on("error", (error) => {
-      clearTimeout(timer);
+      cleanup();
       resolve({ code: 1, output: `${output}\n${error.message}`, timedOut });
     });
     child.on("close", (code) => {
-      clearTimeout(timer);
+      cleanup();
       if (pending.trim().length > 0) options.onLine?.(stripAnsi(pending).trim());
       resolve({ code: timedOut ? 124 : (code ?? 1), output: stripAnsi(output), timedOut });
     });

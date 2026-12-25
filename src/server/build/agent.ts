@@ -72,6 +72,17 @@ function linesOf(content: string): number {
   return content.split("\n").length;
 }
 
+/** A model request that failed on its own (network, HTTP or stream error), with the real reason. */
+export class ModelRequestError extends Error {
+  constructor(
+    message: string,
+    readonly cause?: unknown,
+  ) {
+    super(message);
+    this.name = "ModelRequestError";
+  }
+}
+
 interface ModelCallOptions {
   /** Short name of what this call is for, shown in the feed. */
   stage: string;
@@ -80,6 +91,7 @@ interface ModelCallOptions {
   maxTokens: number;
   temperature: number;
   activity?: ActivityFn;
+  signal?: AbortSignal;
 }
 
 let callCounter = 0;
@@ -139,6 +151,7 @@ async function callModel(provider: Provider, model: string, options: ModelCallOp
         reasoning += delta;
         progress();
       },
+      signal: options.signal,
     });
     if (pending) clearTimeout(pending);
     if (text.trim().length === 0 && response.content.trim().length > 0) text = response.content;
@@ -154,19 +167,23 @@ async function callModel(provider: Provider, model: string, options: ModelCallOp
   } catch (error) {
     if (pending) clearTimeout(pending);
     const message = messageOf(error);
-    emit("fail", `Failed: ${message}`, Date.now() - started);
-    throw error;
+    const stopped = options.signal?.aborted === true;
+    emit("fail", stopped ? "Stopped by the owner." : `Failed: ${message}`, Date.now() - started);
+    if (stopped) throw error;
+    log("error", `  ${options.stage} failed: ${message}`);
+    throw error instanceof ModelRequestError ? error : new ModelRequestError(message, error);
   }
 }
 
-/** Step 1: asks the model for a structured spec and validates it. Tries 3 times on a bad or failed reply. */
-export async function designSpec(provider: Provider, model: string, brief: string, log: LogFn, activity?: ActivityFn): Promise<ServerSpec> {
+/** Step 1: asks the model for a structured spec and validates it. Tries 3 times on a bad reply; a request that dies stops at once. */
+export async function designSpec(provider: Provider, model: string, brief: string, log: LogFn, activity?: ActivityFn, signal?: AbortSignal): Promise<ServerSpec> {
   const messages: ChatMessage[] = [
     { role: "system", content: SPEC_SYSTEM_PROMPT },
     { role: "user", content: `BRIEF:\n${brief}\n\nReturn the spec JSON object now.` },
   ];
   let lastError = "";
   for (let attempt = 1; attempt <= 3; attempt += 1) {
+    if (signal?.aborted) throw new ModelRequestError("Build stopped.");
     const attemptStarted = Date.now();
     const attemptCallId = `spec-attempt-${attempt}`;
     const attemptTitle = `Spec attempt ${attempt} of 3`;
@@ -174,12 +191,13 @@ export async function designSpec(provider: Provider, model: string, brief: strin
     activity?.({ kind: "attempt", status: "run", callId: attemptCallId, title: attemptTitle, text: `Asking ${model} for the structured spec JSON.`, startedAt: attemptStarted });
     let response: ChatResponse;
     try {
-      response = await callModel(provider, model, { stage: `Design the server spec (attempt ${attempt}/3)`, messages, maxTokens: 8192, temperature: 0.2, activity }, log);
+      response = await callModel(provider, model, { stage: `Design the server spec (attempt ${attempt}/3)`, messages, maxTokens: 8192, temperature: 0.2, activity, signal }, log);
     } catch (error) {
-      lastError = `The model call failed: ${messageOf(error)}`;
-      log("warn", `  spec attempt ${attempt} failed: ${lastError}`);
-      activity?.({ kind: "attempt", status: "fail", callId: attemptCallId, title: attemptTitle, text: `Failed: ${lastError}`, durationMs: Date.now() - attemptStarted });
-      continue;
+      const message = messageOf(error);
+      log("warn", `  spec attempt ${attempt} failed: ${message}`);
+      activity?.({ kind: "attempt", status: "fail", callId: attemptCallId, title: attemptTitle, text: "The model request failed.", durationMs: Date.now() - attemptStarted });
+      if (signal?.aborted) throw error;
+      throw error instanceof ModelRequestError ? error : new ModelRequestError(message, error);
     }
     const content = response.content.trim();
     if (content) log("dim", `  model: ${content.replace(/\s+/g, " ").slice(0, 160)}`);
@@ -231,12 +249,14 @@ export async function writeToolFiles(
   emitWrite: EmitWrite,
   log: LogFn,
   activity?: ActivityFn,
+  signal?: AbortSignal,
 ): Promise<ToolWriteResult> {
   const written: string[] = [];
   const missing: string[] = [];
   const allNames = spec.tools.map((tool) => tool.name);
 
   for (const tool of spec.tools) {
+    if (signal?.aborted) throw new ModelRequestError("Build stopped.");
     const relPath = toolRelPath(tool.name);
     log("accent", `> writing ${relPath}`);
     const messages: ChatMessage[] = [
@@ -248,19 +268,20 @@ export async function writeToolFiles(
     let lastAttemptCallId = `write-${relPath}-1`;
 
     for (let attempt = 1; attempt <= 2 && !done; attempt += 1) {
+      if (signal?.aborted) throw new ModelRequestError("Build stopped.");
       const attemptStarted = Date.now();
       const attemptCallId = `write-${relPath}-${attempt}`;
       lastAttemptCallId = attemptCallId;
       activity?.({ kind: "attempt", status: "run", callId: attemptCallId, title: `Write ${relPath} (attempt ${attempt}/2)`, text: `Asking ${model} to write ${relPath} with the write_file tool.`, startedAt: attemptStarted });
       let response: ChatResponse;
       try {
-        response = await callModel(provider, model, { stage: `Write ${relPath} (attempt ${attempt}/2)`, messages, tools: [WRITE_FILE_TOOL], maxTokens: 16000, temperature: 0.1, activity }, log);
+        response = await callModel(provider, model, { stage: `Write ${relPath} (attempt ${attempt}/2)`, messages, tools: [WRITE_FILE_TOOL], maxTokens: 16000, temperature: 0.1, activity, signal }, log);
       } catch (error) {
         const message = messageOf(error);
         log("warn", `  the model call for ${relPath} failed (attempt ${attempt}/2): ${message}`);
-        activity?.({ kind: "attempt", status: "fail", callId: attemptCallId, title: `Write ${relPath} failed (attempt ${attempt}/2)`, text: `The model call failed: ${message}`, durationMs: Date.now() - attemptStarted });
-        if (attempt === 2) throw new Error(`The model call failed while writing ${relPath} after 2 attempts. Last error: ${message}`);
-        continue;
+        activity?.({ kind: "attempt", status: "fail", callId: attemptCallId, title: `Write ${relPath} failed (attempt ${attempt}/2)`, text: "The model request failed.", durationMs: Date.now() - attemptStarted });
+        if (signal?.aborted) throw error;
+        throw error instanceof ModelRequestError ? error : new ModelRequestError(message, error);
       }
       if (response.toolCalls.length === 0) {
         const why = response.content.trim().length > 0 ? "the reply had text but no write_file call" : "the reply was empty";
@@ -353,6 +374,7 @@ export async function fixProject(
   emitWrite: EmitWrite,
   log: LogFn,
   activity?: ActivityFn,
+  signal?: AbortSignal,
 ): Promise<number> {
   const mentioned = [...feedback.matchAll(/src\/tools\/[a-z0-9_]+\.ts|[a-z0-9_]+\.test\.ts/g)].map((match) => match[0]);
   const extra = mentioned.filter((rel) => rel.startsWith("src/tools/"));
@@ -365,12 +387,15 @@ export async function fixProject(
   let writes = 0;
 
   for (let round = 1; round <= 6; round += 1) {
+    if (signal?.aborted) throw new ModelRequestError("Build stopped.");
     const roundStarted = Date.now();
     let response: ChatResponse;
     try {
-      response = await callModel(provider, model, { stage: `Fix the build errors (fix round ${round})`, messages, tools: [WRITE_FILE_TOOL, READ_FILE_TOOL], maxTokens: 16000, temperature: 0.1, activity }, log);
+      response = await callModel(provider, model, { stage: `Fix the build errors (fix round ${round})`, messages, tools: [WRITE_FILE_TOOL, READ_FILE_TOOL], maxTokens: 16000, temperature: 0.1, activity, signal }, log);
     } catch (error) {
-      throw new Error(`The model call failed while fixing the build (fix round ${round}). Last error: ${messageOf(error)}`);
+      if (signal?.aborted) throw error;
+      const message = messageOf(error);
+      throw error instanceof ModelRequestError ? error : new ModelRequestError(message, error);
     }
     if (response.toolCalls.length === 0) {
       const why = response.content.trim().length > 0 ? `the reply had text but no tool call: ${response.content.trim().replace(/\s+/g, " ").slice(0, 200)}` : "the reply was empty";

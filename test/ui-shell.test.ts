@@ -121,8 +121,20 @@ describe("desktop app frame", () => {
     expect(buildScreen).toContain('id="buildStatus"');
     expect(buildScreen).toContain("buildStatusLine({ status, building, steps, feed })");
     expect(buildScreen).toContain('className="term-b feed"');
+    expect(buildScreen).toContain('className="build-top"');
+    expect(buildScreen).toContain('className="build-feed-panel"');
+    expect(buildScreen.indexOf('className="build-top"')).toBeLessThan(buildScreen.indexOf('className="build-feed-panel"'));
+    expect(buildScreen).toContain("Jump to latest");
+    expect(buildScreen).toContain("id=\"buildStopBtn\"");
+    expect(buildScreen).toContain("Working, {formatWorkingTime(workingFor)}");
     expect(css).toMatch(/\.build-status\{/);
-    expect(css).toMatch(/\.term-b\.feed\{height:288px/);
+    expect(css).not.toContain(".term-b.feed{height:288px");
+    expect(css).toMatch(/#scr-build\.build-screen\{[^}]*display:flex[^}]*flex-direction:column/);
+    expect(css).toMatch(/\.build-top\{[^}]*flex:1/);
+    expect(css).toMatch(/\.build-feed-panel\{[^}]*flex:0 0 clamp\(320px,40vh,460px\)/);
+    expect(css).toContain("@media (max-width:980px)");
+    expect(css).toContain(".build-top{grid-template-columns:1fr;flex:1 1 34%;min-height:0}");
+    expect(css).toContain(".build-feed-panel{flex:1 1 66%;min-height:0}");
   });
 
   it("checks for updates on launch and from Model API, and installs only after Update", () => {

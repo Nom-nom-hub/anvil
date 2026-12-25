@@ -7,7 +7,7 @@ import { ensureDir, serversDir } from "../paths.js";
 import { guardUntrusted } from "../untrusted.js";
 import { listProjectFiles, writeMeta, type ServerMeta, type ServerStatus } from "../projects.js";
 import type { Provider, ProviderId } from "../providers/types.js";
-import { designSpec, fixProject, writeToolFiles, type ActivityDraft, type ActivityFn, type ActivityKind, type EmitWrite, type LogLevel, type LogFn } from "./agent.js";
+import { ModelRequestError, designSpec, fixProject, writeToolFiles, type ActivityDraft, type ActivityFn, type ActivityKind, type EmitWrite, type LogLevel, type LogFn } from "./agent.js";
 import { writeDocs } from "./docs.js";
 import { scaffoldProject, writeProjectFile, writeRegistry } from "./scaffold.js";
 import { plainBuildError } from "./templates.js";
@@ -136,6 +136,7 @@ export class BuildManager {
   private histories = new Map<string, BuildEvent[]>();
   private listeners = new Map<string, Set<(event: BuildEvent) => void>>();
   private sequences = new Map<string, number>();
+  private controllers = new Map<string, AbortController>();
   private commandCalls = 0;
 
   /** `override` lets tests and CI inject a deterministic provider instead of the saved model API. */
@@ -163,20 +164,49 @@ export class BuildManager {
     this.views.set(buildId, view);
     this.histories.set(buildId, []);
     this.sequences.set(buildId, 0);
+    const controller = new AbortController();
+    this.controllers.set(buildId, controller);
 
-    void this.run(view, provider, model, providerId, label, input.options ?? {}).catch((error: unknown) => {
-      const { message, detail } = plainBuildError(error);
-      this.log(view, "error", `build failed: ${message}`);
-      // The technical cause (missing path, errno) goes to the log only, never to the feed or error panel.
-      if (detail) {
-        this.log(view, "dim", `  cause: ${detail}`);
-        console.error(`Anvil build failed: ${message} (${detail})`);
-      }
-      this.addActivity(view, { kind: "error", status: "fail", title: "Build failed", text: message });
-      this.failRunningStep(view);
-      this.finishWithFailure(view, message);
-    });
+    void this.run(view, provider, model, providerId, label, input.options ?? {}, controller.signal)
+      .catch((error: unknown) => {
+        if (controller.signal.aborted) {
+          this.log(view, "warn", "build stopped by the owner.");
+          this.addActivity(view, { kind: "error", status: "fail", title: "Build stopped", text: "You pressed Stop. The build was cancelled." });
+          this.failRunningStep(view);
+          this.finishWithFailure(view, "Build stopped.");
+          return;
+        }
+        const { message, detail } = plainBuildError(error);
+        this.log(view, "error", `build failed: ${message}`);
+        // The technical cause (missing path, errno) goes to the log only, never to the feed or error panel.
+        if (detail) {
+          this.log(view, "dim", `  cause: ${detail}`);
+          console.error(`Anvil build failed: ${message} (${detail})`);
+        }
+        if (error instanceof ModelRequestError) {
+          // The failed model call already showed the real reason once in the feed.
+          this.failRunningStep(view);
+          this.finishWithFailure(view, message);
+          return;
+        }
+        this.addActivity(view, { kind: "error", status: "fail", title: "Build failed", text: message });
+        this.failRunningStep(view);
+        this.finishWithFailure(view, message);
+      })
+      .finally(() => {
+        this.controllers.delete(buildId);
+      });
     return { buildId };
+  }
+
+  /** Stops a running build at once: aborts its active model call or child command. */
+  cancel(buildId: string): boolean {
+    const view = this.views.get(buildId);
+    if (!view || view.status !== "running") return false;
+    const controller = this.controllers.get(buildId);
+    if (!controller || controller.signal.aborted) return false;
+    controller.abort();
+    return true;
   }
 
   get(buildId: string): BuildView | undefined {
@@ -270,12 +300,18 @@ export class BuildManager {
     command: string,
     log: LogFn,
     run: () => Promise<RunResult>,
+    signal?: AbortSignal,
   ): Promise<RunResult> {
+    if (signal?.aborted) throw new Error("Build stopped.");
     const started = Date.now();
     const callId = `cmd-${++this.commandCalls}`;
     log("accent", `> ${command}`);
     this.addActivity(view, { kind: "command", status: "run", callId, title, text: command, startedAt: started });
     const result = await run();
+    if (signal?.aborted) {
+      this.addActivity(view, { kind: "command", status: "fail", callId, title, text: command, detail: "stopped by owner", durationMs: Date.now() - started });
+      throw new Error("Build stopped.");
+    }
     const ok = !result.timedOut && result.code === 0;
     const tail = result.output
       .split(/\r?\n/)
@@ -379,9 +415,12 @@ export class BuildManager {
     this.emit(view, { type: "done", status: "failed", slug: view.slug ?? "", error: view.error });
   }
 
-  private async run(view: BuildView, provider: Provider, model: string, providerId: ProviderId, providerLabel: string, options: BuildOptions): Promise<void> {
+  private async run(view: BuildView, provider: Provider, model: string, providerId: ProviderId, providerLabel: string, options: BuildOptions, signal: AbortSignal): Promise<void> {
     const log: LogFn = (level, text) => this.log(view, level, text);
     const activity: ActivityFn = (draft) => this.addActivity(view, draft);
+    const abortIfStopped = (): void => {
+      if (signal.aborted) throw new Error("Build stopped.");
+    };
 
     // ---------- 1. Spec ----------
     const specStarted = Date.now();
@@ -389,7 +428,8 @@ export class BuildManager {
     log("accent", `> reading brief (${view.brief.length} chars)`);
     log("dim", `  provider: ${providerLabel} · model ${model}`);
     activity({ kind: "phase", status: "run", callId: "phase-spec", title: "Spec and tool design", text: `Reading the brief (${view.brief.length} characters) with ${providerLabel} · ${model}.`, startedAt: specStarted });
-    const rawSpec = await designSpec(provider, model, view.brief, log, activity);
+    const rawSpec = await designSpec(provider, model, view.brief, log, activity, signal);
+    abortIfStopped();
 
     const slug = uniqueSlug(rawSpec.slug);
     const spec: ServerSpec = { ...rawSpec, slug, packageName: `@anvil/${slug}` };
@@ -421,7 +461,8 @@ export class BuildManager {
         activity({ kind: "write", status: "ok", title: "Write file", text: `${saved.path} (${saved.lines} lines)`, startedAt: saved.at, durationMs: saved.durationMs });
       }
     };
-    const writes = await writeToolFiles(provider, model, spec, emitWrite, log, activity);
+    const writes = await writeToolFiles(provider, model, spec, emitWrite, log, activity, signal);
+    abortIfStopped();
     const registryWrite = writeRegistry(projectDir, spec);
     log("dim", "  wrote src/registry.ts");
     activity({ kind: "write", status: "ok", title: "Write file", text: `${registryWrite.path} (generated from the spec)`, startedAt: registryWrite.at, durationMs: registryWrite.durationMs });
@@ -442,6 +483,7 @@ export class BuildManager {
     let repeatedFailure = false;
 
     for (let attempt = 1; attempt <= MAX_ATTEMPTS && !verified; attempt += 1) {
+      abortIfStopped();
       const attemptStarted = Date.now();
       const attemptCallId = `verify-${attempt}-${attemptStarted}`;
       this.setMetrics(view, { attempts: attempt });
@@ -460,14 +502,16 @@ export class BuildManager {
         }
       } else {
         log("accent", `> attempt ${attempt}/${MAX_ATTEMPTS}: npm install`);
-        const install = await this.runCommandStep(view, "Install dependencies", "npm install", log, () => installProject(projectDir, (line) => log("dim", `  ${line}`)));
+        const install = await this.runCommandStep(view, "Install dependencies", "npm install", log, () => installProject(projectDir, (line) => log("dim", `  ${line}`), signal), signal);
+        abortIfStopped();
         if (install.timedOut || install.code !== 0) {
           feedback = `npm install failed (exit ${install.code}${install.timedOut ? ", timed out" : ""}):\n${install.output.slice(-4000)}`;
           log("error", `  npm install failed (exit ${install.code})`);
         } else {
           log("ok", "  dependencies installed");
           log("accent", "> npm run build (tsc --strict)");
-          const build = await this.runCommandStep(view, "TypeScript build", "npm run build", log, () => buildProject(projectDir, (line) => log("dim", `  ${line}`)));
+          const build = await this.runCommandStep(view, "TypeScript build", "npm run build", log, () => buildProject(projectDir, (line) => log("dim", `  ${line}`), signal), signal);
+          abortIfStopped();
           if (build.timedOut || build.code !== 0) {
             feedback = `npm run build failed (TypeScript, exit ${build.code}${build.timedOut ? ", timed out" : ""}):\n${build.output.slice(-5000)}`;
             log("error", `  TypeScript build failed (exit ${build.code})`);
@@ -485,6 +529,7 @@ export class BuildManager {
             } catch (error) {
               serverCheckError = errorMessage(error);
             }
+            abortIfStopped();
             if (!serverCheckError) {
               const expectedNames = spec.tools.map((tool) => tool.name);
               const actualNames = listedTools.map((tool) => tool.name);
@@ -507,11 +552,19 @@ export class BuildManager {
               log("ok", `  server started and tools/list answered with ${listedTools.length} tools over MCP stdio`);
               activity({ kind: "tool", status: "ok", callId: serverCallId, title: "Server startup check", text: `The built server started and listed ${listedTools.length} tools over MCP stdio.`, durationMs: Date.now() - mcpStarted });
               log("accent", "> npm test (vitest: contract, snapshot, errors, security)");
-              const testRun = await this.runCommandStep(view, "Generated project tests", "npm test", log, async () => {
-                const outcome = await runProjectTests(projectDir, (line) => log("dim", `  ${line}`));
-                testHolder.summary = outcome.tests;
-                return outcome.result;
-              });
+              const testRun = await this.runCommandStep(
+                view,
+                "Generated project tests",
+                "npm test",
+                log,
+                async () => {
+                  const outcome = await runProjectTests(projectDir, (line) => log("dim", `  ${line}`), signal);
+                  testHolder.summary = outcome.tests;
+                  return outcome.result;
+                },
+                signal,
+              );
+              abortIfStopped();
               const summary = testHolder.summary;
               if (summary) {
                 this.setMetrics(view, { testsPassed: summary.passed, testsTotal: summary.total });
@@ -557,7 +610,8 @@ export class BuildManager {
         activity({ kind: "attempt", status: "fail", callId: attemptCallId, title: `Verification attempt ${attempt} of ${MAX_ATTEMPTS} failed`, text: `Sending the real error back to ${model} for fix ${attempt} of ${MAX_ATTEMPTS - 1}.`, detail: feedback.slice(0, 900), durationMs: Date.now() - attemptStarted });
         log("accent", `> sending the real error back to ${model} (fix ${attempt}/${MAX_ATTEMPTS - 1})`);
         const fixStarted = Date.now();
-        const changed = await fixProject(provider, model, spec, projectDir, feedback, emitWrite, log, activity);
+        const changed = await fixProject(provider, model, spec, projectDir, feedback, emitWrite, log, activity, signal);
+        abortIfStopped();
         activity({ kind: "attempt", status: changed > 0 ? "ok" : "fail", title: `Fix ${attempt} of ${MAX_ATTEMPTS - 1} done`, text: changed > 0 ? `The model rewrote ${changed} file(s).` : "The model did not change any file. Verification runs again as-is.", startedAt: fixStarted, durationMs: Date.now() - fixStarted });
         if (changed === 0) log("warn", "  the model did not change any file. Running verification again as-is.");
       } else {
@@ -592,6 +646,7 @@ export class BuildManager {
       this.emit(view, { type: "done", status: "failed", slug, error: view.error });
       return;
     }
+    abortIfStopped();
     this.setStep(view, "tests", "done");
 
     // ---------- 4. Security review ----------
@@ -625,6 +680,7 @@ export class BuildManager {
     activity({ kind: "tool", status: "run", callId: "mcp-tools-list", title: "MCP tools/list", text: "Asking the built server for its tools/list over stdio.", startedAt: mcpStarted });
     try {
       mcpTools = await listMcpTools(projectDir);
+      abortIfStopped();
       log("ok", `  tools/list answered with ${mcpTools.length} tools over MCP stdio`);
       activity({ kind: "tool", status: "ok", callId: "mcp-tools-list", title: "MCP tools/list", text: `The built server listed ${mcpTools.length} tools over MCP stdio.`, durationMs: Date.now() - mcpStarted });
     } catch (error) {

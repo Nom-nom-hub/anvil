@@ -1,4 +1,4 @@
-import { ModelCallGuard, formatWait, modelIdleMs, providerHttpError, sseData } from "./stream.js";
+import { errorDetail, providerHttpError, sseData } from "./stream.js";
 import { ProviderError, type ChatMessage, type ChatRequest, type ChatResponse, type Provider, type ProviderId, type TestResult, type ToolCall } from "./types.js";
 
 export interface OpenAICompatibleOptions {
@@ -17,9 +17,6 @@ export interface OpenAICompatibleOptions {
   /** Message shown when the server cannot be reached. */
   unreachableHint?: string;
 }
-
-const LIST_MODELS_TIMEOUT_MS = 30_000;
-const TEST_CONNECTION_TIMEOUT_MS = 180_000;
 
 interface OpenAIToolCallDelta {
   index?: number;
@@ -72,8 +69,8 @@ function toOpenAIMessages(messages: ChatMessage[]): unknown[] {
  * OpenAI, OpenRouter, Ollama Cloud (https://ollama.com/v1) and Ollama local
  * (http://127.0.0.1:11434/v1). Supports streaming and tool calls.
  *
- * A chat call has no total wall-clock limit. It is stopped only when the model sends
- * nothing at all for the idle limit (30 minutes by default, see ANVIL_MODEL_IDLE_MS).
+ * A chat call has no time limit. It stops only when the model answers or the caller
+ * aborts the request (for example when the owner presses Stop).
  */
 export class OpenAICompatibleProvider implements Provider {
   readonly id: ProviderId;
@@ -94,34 +91,30 @@ export class OpenAICompatibleProvider implements Provider {
     return headers;
   }
 
-  private unreachable(error: unknown, timeoutMs: number): ProviderError {
+  private unreachable(error: unknown, list = false): ProviderError {
     if (error instanceof ProviderError) return error;
-    if (error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError")) {
-      return new ProviderError(`The ${this.label} server did not answer within ${Math.round(timeoutMs / 1000)}s.`);
-    }
+    const detail = errorDetail(error);
     const hint = this.options.unreachableHint ? ` ${this.options.unreachableHint}` : "";
-    return new ProviderError(`Could not reach ${this.label} at ${this.options.baseUrl}.${hint}`);
+    const action = list ? `Could not list models from ${this.label} at ${this.options.baseUrl}` : `Could not reach ${this.label} at ${this.options.baseUrl}`;
+    return new ProviderError(`${action}${detail ? ` (${detail})` : ""}.${hint}`);
   }
 
   /** Turns any failure during one chat call into a plain message that says what happened. */
-  private chatError(error: unknown, guard: ModelCallGuard, parent: AbortSignal | undefined, phase: "connect" | "reply"): ProviderError {
+  private chatError(error: unknown, parent: AbortSignal | undefined, phase: "connect" | "reply"): ProviderError {
     if (error instanceof ProviderError) return error;
-    if (guard.timedOut) {
-      return new ProviderError(`The ${this.label} model sent nothing for ${formatWait(guard.idleMs)}, so Anvil stopped waiting. Check that the model is loaded and running, then try again.`);
-    }
     if (parent?.aborted) return new ProviderError(`The ${this.label} model call was cancelled.`);
-    const message = error instanceof Error ? error.message : String(error);
-    if (phase === "connect") return this.unreachable(error, guard.idleMs);
-    return new ProviderError(`The ${this.label} reply stopped before it finished: ${message.slice(0, 200)}`);
+    const message = errorDetail(error);
+    if (phase === "connect") return this.unreachable(error);
+    return new ProviderError(`The ${this.label} reply stopped before it finished: ${message}`);
   }
 
   async listModels(): Promise<string[]> {
     const url = this.url(this.options.modelsPath ?? "/models");
     let response: Response;
     try {
-      response = await fetch(url, { headers: { accept: "application/json", ...this.authHeaders() }, signal: AbortSignal.timeout(LIST_MODELS_TIMEOUT_MS) });
+      response = await fetch(url, { headers: { accept: "application/json", ...this.authHeaders() } });
     } catch (error) {
-      throw this.unreachable(error, LIST_MODELS_TIMEOUT_MS);
+      throw this.unreachable(error, true);
     }
     if (!response.ok) throw await providerHttpError("Model list", response, this.options.apiKey);
     const json = (await response.json()) as { data?: Array<{ id?: string }>; models?: Array<{ name?: string; model?: string }> };
@@ -141,7 +134,6 @@ export class OpenAICompatibleProvider implements Provider {
         messages: [{ role: "user", content: "Reply with the single word: OK" }],
         maxTokens: 16,
         temperature: 0,
-        signal: AbortSignal.timeout(TEST_CONNECTION_TIMEOUT_MS),
       });
       const reply = result.content.trim().replace(/\s+/g, " ").slice(0, 40);
       return { ok: true, latencyMs: Date.now() - started, detail: reply ? `Model replied "${reply}"` : "Model replied." };
@@ -163,34 +155,30 @@ export class OpenAICompatibleProvider implements Provider {
     if (request.maxTokens !== undefined) body.max_tokens = request.maxTokens;
     if (request.temperature !== undefined) body.temperature = request.temperature;
 
-    const guard = new ModelCallGuard(modelIdleMs(), request.signal);
     let response: Response;
     try {
       response = await fetch(this.url(this.options.chatPath ?? "/chat/completions"), {
         method: "POST",
         headers: { "content-type": "application/json", accept: streaming ? "text/event-stream, application/json" : "application/json", ...this.authHeaders() },
         body: JSON.stringify(body),
-        signal: guard.signal,
+        signal: request.signal,
       });
     } catch (error) {
-      guard.clear();
-      throw this.chatError(error, guard, request.signal, "connect");
+      throw this.chatError(error, request.signal, "connect");
     }
     if (!response.ok) {
-      guard.clear();
       throw await providerHttpError("Chat completion", response, this.options.apiKey);
     }
 
     try {
       const contentType = response.headers.get("content-type") ?? "";
       if (!streaming || !contentType.includes("text/event-stream")) {
-        guard.touch();
         let json: OpenAIChunk;
         try {
           json = (await response.json()) as OpenAIChunk;
         } catch (error) {
-          if (guard.timedOut || request.signal?.aborted) throw error;
-          throw new ProviderError(`The ${this.label} reply was not valid JSON: ${error instanceof Error ? error.message : "parse error"}`);
+          if (request.signal?.aborted) throw error;
+          throw new ProviderError(`The ${this.label} reply was not valid JSON: ${errorDetail(error)}`);
         }
         const choice = json.choices?.[0];
         const content = choice?.message?.content ?? "";
@@ -207,7 +195,11 @@ export class OpenAICompatibleProvider implements Provider {
       let finishReason = "stop";
       const pending = new Map<number, ToolCall>();
       for await (const data of sseData(response)) {
-        guard.touch();
+        if (request.signal?.aborted) {
+          const abort = new Error("Aborted");
+          abort.name = "AbortError";
+          throw abort;
+        }
         if (data === "[DONE]") break;
         let chunk: OpenAIChunk;
         try {
@@ -240,9 +232,7 @@ export class OpenAICompatibleProvider implements Provider {
         .filter((call) => call.name.length > 0);
       return { content, toolCalls, finishReason };
     } catch (error) {
-      throw this.chatError(error, guard, request.signal, "reply");
-    } finally {
-      guard.clear();
+      throw this.chatError(error, request.signal, "reply");
     }
   }
 }
