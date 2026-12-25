@@ -1,4 +1,4 @@
-# Anvil for Windows (v0.2.4)
+# Anvil for Windows (v0.2.5)
 
 Anvil is a local desktop app that builds and verifies MCP servers with your own model API.
 Nothing is sent anywhere except the model provider you choose.
@@ -9,9 +9,9 @@ You do not need this zip to install Anvil. The release has the installers as sep
 
 | File | What it is |
 | --- | --- |
-| `Anvil-Setup.exe` | The Windows installer under a stable name. Same file as `Anvil_0.2.4_x64-setup.exe`. |
-| `Anvil_0.2.4_x64-setup.exe` | NSIS installer for Windows 10 and Windows 11 (x64). Installs for the current user and adds a Start menu entry. |
-| `Anvil_0.2.4_x64_en-US.msi` | MSI package for the same app, for managed or scripted installs. |
+| `Anvil-Setup.exe` | The Windows installer under a stable name. Same file as `Anvil_0.2.5_x64-setup.exe`. |
+| `Anvil_0.2.5_x64-setup.exe` | NSIS installer for Windows 10 and Windows 11 (x64). Installs for the current user and adds a Start menu entry. |
+| `Anvil_0.2.5_x64_en-US.msi` | MSI package for the same app, for managed or scripted installs. |
 | `anvil-windows.zip` | The NSIS installer, the MSI, a portable copy and this README. |
 
 The portable copy is `portable/Anvil.exe` plus `portable/server/`. Keep the `server` folder next to
@@ -23,7 +23,7 @@ choose **More info**, then **Run anyway**.
 
 ## Install and run
 
-1. Run `Anvil-Setup.exe` (or `Anvil_0.2.4_x64-setup.exe`) and follow the installer.
+1. Run `Anvil-Setup.exe` (or `Anvil_0.2.5_x64-setup.exe`) and follow the installer.
 2. Open **Anvil** from the Start menu.
 3. The window opens maximized, with the normal Windows title bar and no sidebar. A dark
    "Starting Anvil…" screen appears at once. The window then opens the app with one toolbar row
@@ -49,6 +49,13 @@ downloads it if it is missing.
 
 On launch, and when you press **Check for updates** on the Model API screen, Anvil asks GitHub for the latest release. If a newer version exists, a small bar under the toolbar says "Anvil <version> is ready" with the size and an **Update** button. Press **Update** to download the installer (you see a progress bar and can press **Cancel**). Anvil checks the file, runs it silently, closes, and opens the new version by itself. Your servers, models and keys stay in `%USERPROFILE%\Anvil` and in Windows Credential Manager. Anvil never installs an update unless you press **Update**.
 
+## What changed in v0.2.5
+
+- Built servers can heal themselves when the outside API changes shape. On **Servers**, press **Check this server** on a built server. Anvil runs the server's own test calls against the real API with the saved key and records what comes back. If a call fails in a way that looks like a schema or endpoint change (400/404/422, a renamed field, missing response fields, or a new required header), a plain line names the tool and the changed field and shows **Fix this server**.
+- **Fix this server** sends the tool source, the failing call and the real response to the model and asks for the smallest patch. The patch is compiled and tested in a hidden staging folder against the real API before anything is saved. If the test passes, **Save fix** rewrites the server files, bumps the server's own version patch and logs the before and after of every changed file under `%USERPROFILE%\Anvil\heals\<slug>` so **Undo fix** can restore it. If the fix fails, the old file stays byte for byte. Anvil never rewrites a server silently.
+- Tool output that goes back into the model is scanned for instruction-like text ("ignore previous instructions", "system:", "you are now", requests to read a file or send data, and long prompt-like blocks). Suspicious output is wrapped in a clear untrusted-data boundary without removing any data, and the feed shows a small **Untrusted text in result** chip on that call. No data is stripped and no new dependency is added.
+- The toolbar, dark look, one-line build status and page layout are unchanged.
+
 ## What changed in v0.2.4
 
 - The app can update itself from inside the app (see above).
@@ -68,6 +75,7 @@ On launch, and when you press **Check for updates** on the Model API screen, Anv
 ## Where your data is
 
 - `%USERPROFILE%\Anvil\servers\<slug>`: each generated MCP server project.
+- `%USERPROFILE%\Anvil\heals\<slug>`: the last check result and the before/after log of every saved heal fix.
 - `%USERPROFILE%\Anvil\config.json`: the selected provider, base URL and model. No keys.
 - `%USERPROFILE%\Anvil\logs\backend.log`: startup steps and the backend's own output. Send this
   file if you report a start-up problem.
