@@ -84,7 +84,7 @@ async function buildFixture(
     fs.writeFileSync(path.join(dir, "src", "tools", `${name}.ts`), source, "utf8");
   }
   const serverTsPath = path.join(dir, "src", "server.ts");
-  const serverTs = fs.readFileSync(serverTsPath, "utf8");
+  const serverTs = fs.readFileSync(serverTsPath, "utf8").replace(/\r\n/g, "\n");
   const marker = "async function runStdio(): Promise<void> {\n  const server = createMcpServer();";
   if (!serverTs.includes(marker)) throw new Error("server.ts marker missing");
   const extra = options.extraStartLine ? `  ${options.extraStartLine}\n` : "";
