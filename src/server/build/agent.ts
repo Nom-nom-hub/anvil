@@ -28,6 +28,8 @@ export interface ActivityDraft {
   detail?: string;
   callId?: string;
   durationMs?: number;
+  /** When the work behind this entry started, if it is not the moment the entry is added. */
+  startedAt?: number;
   /** The result looked like prompt-injection text and was wrapped as untrusted data. */
   untrusted?: boolean;
 }
@@ -164,15 +166,18 @@ export async function designSpec(provider: Provider, model: string, brief: strin
   ];
   let lastError = "";
   for (let attempt = 1; attempt <= 3; attempt += 1) {
+    const attemptStarted = Date.now();
+    const attemptCallId = `spec-attempt-${attempt}`;
+    const attemptTitle = `Spec attempt ${attempt} of 3`;
     log("accent", `> asking ${model} to design the server spec (attempt ${attempt}/3)`);
-    activity?.({ kind: "attempt", status: "run", title: `Spec attempt ${attempt} of 3`, text: `Asking ${model} for the structured spec JSON.` });
+    activity?.({ kind: "attempt", status: "run", callId: attemptCallId, title: attemptTitle, text: `Asking ${model} for the structured spec JSON.`, startedAt: attemptStarted });
     let response: ChatResponse;
     try {
       response = await callModel(provider, model, { stage: `Design the server spec (attempt ${attempt}/3)`, messages, maxTokens: 8192, temperature: 0.2, activity }, log);
     } catch (error) {
       lastError = `The model call failed: ${messageOf(error)}`;
       log("warn", `  spec attempt ${attempt} failed: ${lastError}`);
-      activity?.({ kind: "attempt", status: "fail", title: `Spec attempt ${attempt} failed`, text: lastError });
+      activity?.({ kind: "attempt", status: "fail", callId: attemptCallId, title: attemptTitle, text: `Failed: ${lastError}`, durationMs: Date.now() - attemptStarted });
       continue;
     }
     const content = response.content.trim();
@@ -187,7 +192,7 @@ export async function designSpec(provider: Provider, model: string, brief: strin
       if (parsed.success) {
         try {
           const spec = normalizeSpec(parsed.data);
-          activity?.({ kind: "attempt", status: "ok", title: `Spec attempt ${attempt} accepted`, text: `Spec "${spec.displayName}" with ${spec.tools.length} tools for ${spec.api.name}.` });
+          activity?.({ kind: "attempt", status: "ok", callId: attemptCallId, title: attemptTitle, text: `Accepted: Spec "${spec.displayName}" with ${spec.tools.length} tools for ${spec.api.name}.`, durationMs: Date.now() - attemptStarted });
           return spec;
         } catch (error) {
           lastError = messageOf(error);
@@ -200,7 +205,7 @@ export async function designSpec(provider: Provider, model: string, brief: strin
       }
     }
     log("warn", `  spec attempt ${attempt} was not usable: ${lastError.slice(0, 200)}`);
-    activity?.({ kind: "attempt", status: "fail", title: `Spec attempt ${attempt} not usable`, text: `The reply could not be used: ${lastError.slice(0, 500)}` });
+    activity?.({ kind: "attempt", status: "fail", callId: attemptCallId, title: attemptTitle, text: `The reply could not be used: ${lastError.slice(0, 500)}`, durationMs: Date.now() - attemptStarted });
     messages.push(
       { role: "assistant", content: content || "(empty reply)" },
       { role: "user", content: `That spec is not usable: ${lastError}\nReply with ONE corrected JSON object only, using the exact shape from the system prompt.` },
@@ -238,23 +243,28 @@ export async function writeToolFiles(
       { role: "user", content: buildToolPrompt(spec, tool, allNames) },
     ];
     let done = false;
+    const toolStarted = Date.now();
+    let lastAttemptCallId = `write-${relPath}-1`;
 
     for (let attempt = 1; attempt <= 2 && !done; attempt += 1) {
-      activity?.({ kind: "attempt", status: "run", title: `Write ${relPath} (attempt ${attempt}/2)`, text: `Asking ${model} to write ${relPath} with the write_file tool.` });
+      const attemptStarted = Date.now();
+      const attemptCallId = `write-${relPath}-${attempt}`;
+      lastAttemptCallId = attemptCallId;
+      activity?.({ kind: "attempt", status: "run", callId: attemptCallId, title: `Write ${relPath} (attempt ${attempt}/2)`, text: `Asking ${model} to write ${relPath} with the write_file tool.`, startedAt: attemptStarted });
       let response: ChatResponse;
       try {
         response = await callModel(provider, model, { stage: `Write ${relPath} (attempt ${attempt}/2)`, messages, tools: [WRITE_FILE_TOOL], maxTokens: 16000, temperature: 0.1, activity }, log);
       } catch (error) {
         const message = messageOf(error);
         log("warn", `  the model call for ${relPath} failed (attempt ${attempt}/2): ${message}`);
-        activity?.({ kind: "attempt", status: "fail", title: `Write ${relPath} failed (attempt ${attempt}/2)`, text: `The model call failed: ${message}` });
+        activity?.({ kind: "attempt", status: "fail", callId: attemptCallId, title: `Write ${relPath} failed (attempt ${attempt}/2)`, text: `The model call failed: ${message}`, durationMs: Date.now() - attemptStarted });
         if (attempt === 2) throw new Error(`The model call failed while writing ${relPath} after 2 attempts. Last error: ${message}`);
         continue;
       }
       if (response.toolCalls.length === 0) {
         const why = response.content.trim().length > 0 ? "the reply had text but no write_file call" : "the reply was empty";
         log("warn", `  model replied without a write_file call (attempt ${attempt}/2): ${why}`);
-        activity?.({ kind: "attempt", status: "fail", title: `No write_file call for ${relPath} (attempt ${attempt}/2)`, text: `The model answered, but "${why}". Asking again.` });
+        activity?.({ kind: "attempt", status: "fail", callId: attemptCallId, title: `No write_file call for ${relPath} (attempt ${attempt}/2)`, text: `The model answered, but "${why}". Asking again.`, durationMs: Date.now() - attemptStarted });
         messages.push(
           { role: "assistant", content: response.content || "(no tool call)" },
           { role: "user", content: `Do not explain. Call the write_file tool now with path "${relPath}" and the complete file content.` },
@@ -286,11 +296,11 @@ export async function writeToolFiles(
 
     if (done) {
       written.push(relPath);
-      activity?.({ kind: "attempt", status: "ok", title: `Wrote ${relPath}`, text: `${model} wrote ${relPath}.` });
+      activity?.({ kind: "attempt", status: "ok", callId: lastAttemptCallId, title: `Wrote ${relPath}`, text: `${model} wrote ${relPath}.`, durationMs: Date.now() - toolStarted });
     } else {
       missing.push(relPath);
       log("warn", `  the model did not write ${relPath}`);
-      activity?.({ kind: "attempt", status: "fail", title: `Missing ${relPath}`, text: `The model did not write ${relPath} after 2 attempts. Verification will report the real errors.` });
+      activity?.({ kind: "attempt", status: "fail", callId: lastAttemptCallId, title: `Missing ${relPath}`, text: `The model did not write ${relPath} after 2 attempts. Verification will report the real errors.`, durationMs: Date.now() - toolStarted });
     }
   }
   return { written, missing };
@@ -349,6 +359,7 @@ export async function fixProject(
   let writes = 0;
 
   for (let round = 1; round <= 6; round += 1) {
+    const roundStarted = Date.now();
     let response: ChatResponse;
     try {
       response = await callModel(provider, model, { stage: `Fix the build errors (fix round ${round})`, messages, tools: [WRITE_FILE_TOOL, READ_FILE_TOOL], maxTokens: 16000, temperature: 0.1, activity }, log);
@@ -358,7 +369,7 @@ export async function fixProject(
     if (response.toolCalls.length === 0) {
       const why = response.content.trim().length > 0 ? `the reply had text but no tool call: ${response.content.trim().replace(/\s+/g, " ").slice(0, 200)}` : "the reply was empty";
       log("dim", `  fix round ${round}: the model requested no file changes (${why})`);
-      activity?.({ kind: "result", status: "fail", title: `Fix round ${round}: no file changes`, text: `The model did not ask for a file change: ${why}` });
+      activity?.({ kind: "result", status: "fail", title: `Fix round ${round}: no file changes`, text: `The model did not ask for a file change: ${why}`, startedAt: roundStarted, durationMs: Date.now() - roundStarted });
       break;
     }
     messages.push({ role: "assistant", content: response.content, toolCalls: response.toolCalls });
@@ -395,10 +406,10 @@ export async function fixProject(
     }
     if (roundWrites === 0) {
       log("dim", `  fix round ${round}: no files changed`);
-      activity?.({ kind: "result", status: "fail", title: `Fix round ${round}: no files changed`, text: "The model asked for reads or invalid paths only, so no file changed." });
+      activity?.({ kind: "result", status: "fail", title: `Fix round ${round}: no files changed`, text: "The model asked for reads or invalid paths only, so no file changed.", startedAt: roundStarted, durationMs: Date.now() - roundStarted });
       break;
     }
-    activity?.({ kind: "result", status: "ok", title: `Fix round ${round} done`, text: `The model rewrote ${roundWrites} file(s).` });
+    activity?.({ kind: "result", status: "ok", title: `Fix round ${round} done`, text: `The model rewrote ${roundWrites} file(s).`, startedAt: roundStarted, durationMs: Date.now() - roundStarted });
   }
   return writes;
 }

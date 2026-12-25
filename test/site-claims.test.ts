@@ -22,14 +22,14 @@ describe("What this build does page", () => {
     expect(new Set(CLAIMS.map((claim) => claim.title)).size).toBe(CLAIMS.length);
   });
 
-  it("marks the five checked gaps Not yet", () => {
+  it("marks the two remaining gaps Not yet and the three closed gaps Working", () => {
     const byTitle = new Map(CLAIMS.map((claim) => [claim.title, claim]));
     expect(byTitle.get("Strict JSON schemas on inputs and outputs")?.label).toBe("Not yet");
     expect(byTitle.get("Briefs of any length")?.label).toBe("Not yet");
-    expect(byTitle.get("Every file write with its path")?.label).toBe("Not yet");
-    expect(byTitle.get("Time for each entry")?.label).toBe("Not yet");
-    expect(byTitle.get("Checksums for each file")?.label).toBe("Not yet");
-    expect(CLAIMS.filter((claim) => claim.label === "Not yet")).toHaveLength(5);
+    expect(byTitle.get("Every file write with its path")?.label).toBe("Working");
+    expect(byTitle.get("Time for each entry")?.label).toBe("Working");
+    expect(byTitle.get("Checksums for each file")?.label).toBe("Working");
+    expect(CLAIMS.filter((claim) => claim.label === "Not yet")).toHaveLength(2);
   });
 
   it("renders plain text with no table, tick boxes or icons", () => {

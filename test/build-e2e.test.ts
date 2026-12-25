@@ -107,6 +107,15 @@ describe("end-to-end build with a scripted provider (real install, build, tests,
     expect(feed.some((entry) => entry.kind === "command" && entry.title === "Generated project tests" && entry.status === "ok" && (entry.detail ?? "").includes("exit 0"))).toBe(true);
     expect(feed.some((entry) => entry.kind === "tool" && entry.title === "MCP tools/list" && entry.status === "ok")).toBe(true);
     expect(feed.some((entry) => entry.kind === "attempt" && entry.title === "Verification attempt 1 of 3 passed")).toBe(true);
+    // Every file write is its own feed line with its path; the old grouped Scaffold line is gone.
+    const writeLines = feed.filter((entry) => entry.kind === "write");
+    expect(feed.some((entry) => entry.title === "Scaffold" || entry.title === "Write docs")).toBe(false);
+    for (const rel of ["package.json", "tsconfig.json", "Dockerfile", "src/server.ts", "src/http.ts", "test/contract.test.ts", "src/registry.ts", "src/tools/list_customers.ts", "README.md", "docs/tools.md", "server.json"]) {
+      expect(writeLines.some((entry) => entry.text === rel || entry.text.startsWith(`${rel} `)), rel).toBe(true);
+    }
+    // Every activity entry has a real numeric duration; no blanks.
+    expect(feed.every((entry) => typeof entry.durationMs === "number" && Number.isFinite(entry.durationMs) && entry.durationMs >= 0)).toBe(true);
+    expect(feed.some((entry) => entry.status === "run")).toBe(false);
 
     const { dir, meta } = getServer("stripe-ops");
     for (const rel of [

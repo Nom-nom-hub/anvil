@@ -230,6 +230,7 @@ export function BuildScreen(props: BuildScreenProps) {
                       <div key={item.seq} className={`fl ${LOG_CLASS[item.level ?? "info"]}`}>
                         <span className="fl-t">{offset(item.at)}</span>
                         <span className="fl-x">{item.text}</span>
+                        <span className="fa-dur">{formatDuration(item.durationMs ?? 0)}</span>
                       </div>
                     );
                   }
@@ -239,22 +240,32 @@ export function BuildScreen(props: BuildScreenProps) {
                       <div className="fa-h">
                         <span className="fa-t">{offset(item.at)}</span>
                         <span className="fa-tag">{KIND_TAG[item.kind]}</span>
-                        <span className="fa-title">{item.title}</span>
+                        {item.kind === "write" ? (
+                          <span className="fa-path" title={item.text}>{item.text}</span>
+                        ) : (
+                          <span className="fa-title">{item.title}</span>
+                        )}
                         {item.untrusted ? (
                           <span className="untrusted-chip" title="This result contains text that looks like instructions. It was wrapped as untrusted data before the model saw it.">
                             Untrusted text in result
                           </span>
                         ) : null}
-                        {item.durationMs !== undefined ? <span className="fa-dur">{formatDuration(item.durationMs)}</span> : null}
+                        <span className="fa-dur">{formatDuration(item.durationMs ?? 0)}</span>
                       </div>
-                      {item.kind === "write" || item.kind === "result" ? <div className="fa-path">{item.text}</div> : null}
+                      {item.kind !== "write" && item.kind === "result" ? <div className="fa-path">{item.text}</div> : null}
                       {item.kind !== "write" && item.kind !== "result" && item.text ? <div className="fa-body">{item.text}</div> : null}
                       {item.detail ? <pre className="fa-detail">{item.detail}</pre> : null}
                     </div>
                   );
                 })
               )}
-              {error && feed.length > 0 ? <div className="fl r"><span className="fl-x">{error}</span></div> : null}
+              {error && feed.length > 0 ? (
+                <div className="fl r">
+                  <span className="fl-t">{startedAt ? offset(now) : ""}</span>
+                  <span className="fl-x">{error}</span>
+                  <span className="fa-dur">{formatDuration(0)}</span>
+                </div>
+              ) : null}
             </div>
           </div>
           <div className="metrics">

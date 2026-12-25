@@ -1,4 +1,4 @@
-# Anvil for Windows (v0.3.0)
+# Anvil for Windows (v0.3.1)
 
 Anvil is a local desktop app that builds and verifies MCP servers with your own model API.
 Nothing is sent anywhere except the model provider you choose.
@@ -9,9 +9,9 @@ You do not need this zip to install Anvil. The release has the installers as sep
 
 | File | What it is |
 | --- | --- |
-| `Anvil-Setup.exe` | The Windows installer under a stable name. Same file as `Anvil_0.3.0_x64-setup.exe`. |
-| `Anvil_0.3.0_x64-setup.exe` | NSIS installer for Windows 10 and Windows 11 (x64). Installs for the current user and adds a Start menu entry. |
-| `Anvil_0.3.0_x64_en-US.msi` | MSI package for the same app, for managed or scripted installs. |
+| `Anvil-Setup.exe` | The Windows installer under a stable name. Same file as `Anvil_0.3.1_x64-setup.exe`. |
+| `Anvil_0.3.1_x64-setup.exe` | NSIS installer for Windows 10 and Windows 11 (x64). Installs for the current user and adds a Start menu entry. |
+| `Anvil_0.3.1_x64_en-US.msi` | MSI package for the same app, for managed or scripted installs. |
 | `anvil-windows.zip` | The NSIS installer, the MSI, a portable copy and this README. |
 
 The portable copy is `portable/Anvil.exe` plus `portable/server/`. Keep the `server` folder next to
@@ -23,7 +23,7 @@ choose **More info**, then **Run anyway**.
 
 ## Install and run
 
-1. Run `Anvil-Setup.exe` (or `Anvil_0.3.0_x64-setup.exe`) and follow the installer.
+1. Run `Anvil-Setup.exe` (or `Anvil_0.3.1_x64-setup.exe`) and follow the installer.
 2. Open **Anvil** from the Start menu.
 3. The window opens maximized, with the normal Windows title bar and no sidebar. A dark
    "Starting Anvil…" screen appears at once. The window then opens the app with one toolbar row
@@ -38,7 +38,7 @@ choose **More info**, then **Run anyway**.
    - **Ollama Cloud**: paste your API key from ollama.com, pick or type a model, then press **Test connection**. It uses `https://ollama.com/v1`.
    - **Anthropic, OpenAI, OpenRouter**: optional. Enter the base URL, key and model.
 6. Open **New server**, describe the server, and press **Build production server**. Long briefs are accepted up to the 8 MB request body limit.
-7. Watch the **live feed** while the build runs. It shows when the model is thinking or waiting, the model's text, every tool call, each model file write with its path, and every command with its exit code and output. Model calls, commands and MCP checks show how long they took; starter files are written in one Scaffold entry with a count.
+7. Watch the **live feed** while the build runs. It shows when the model is thinking or waiting, the model's text, every tool call, each file write as its own compact line with its path, and every command with its exit code and output. Every feed entry shows when it started and how long it took, with no blank durations.
 8. Open **What this build does** in the top toolbar to see each public-site claim with a **Working** or **Not yet** label and one line of what is true today.
 
 To remove a server, open **Servers**, press **Delete** on its row, and confirm. Anvil removes only that server's folder from your Anvil data folder.
@@ -50,10 +50,18 @@ downloads it if it is missing.
 
 On launch, and when you press **Check for updates** on the Model API screen, Anvil asks GitHub for the latest release. If a newer version exists, a small bar under the toolbar says "Anvil <version> is ready" with the size and an **Update** button. Press **Update** to download the installer (you see a progress bar and can press **Cancel**). Anvil checks the file, runs it silently, closes, and opens the new version by itself. Your servers, models and keys stay in `%USERPROFILE%\Anvil` and in Windows Credential Manager. Anvil never installs an update unless you press **Update**.
 
+## What changed in v0.3.1
+
+- Every file write is its own feed line with its path. Starter files, the spec, registry, docs and model writes each get one compact WRITE line; the grouped Scaffold and Write docs lines are gone.
+- Every feed entry shows when it started and how long it took, with no blank durations.
+- Release notes show a SHA-256 checksum for each of the four Windows files. The release job computes each checksum from its release asset and fails if a file is missing, empty or has no checksum line in the release notes.
+- The **What this build does** page marks those three claims **Working**. Output schemas and briefs over 8 MB stay **Not yet**.
+- No server features change. The existing pages, toolbar and dark look stay as they are.
+
 ## What changed in v0.3.0
 
 - New **What this build does** tab in the top toolbar. It lists each public-site claim about the app in plain words, with a **Working** or **Not yet** label and one short line of what is true in this build.
-- Five claims are marked **Not yet**: JSON schemas on outputs (inputs only), briefs of any length (the local server refuses a request body over 8 MB), every file write path in the feed (starter files are grouped as one Scaffold entry), a duration on every feed entry, and a checksum for every release file (release notes show the zip SHA-256 only).
+- Five claims were marked **Not yet** at that release: JSON schemas on outputs (inputs only), briefs of any length (the local server refuses a request body over 8 MB), every file write path in the feed (starter files were grouped as one Scaffold entry), a duration on every feed entry, and a checksum for every release file (release notes showed the zip SHA-256 only). v0.3.1 closes the last three.
 - No server features change. The existing pages and the dark look stay as they are; the new page is plain read-only text.
 
 ## What changed in v0.2.9
@@ -129,8 +137,11 @@ Your servers in `%USERPROFILE%\Anvil` are kept. Delete that folder yourself if y
 
 ## Verify the download (optional)
 
-The SHA-256 of `anvil-windows.zip` is printed in the release notes:
+The release notes list a SHA-256 checksum for each of the four Windows files. Check a downloaded file with:
 
 ```powershell
+Get-FileHash .\Anvil-Setup.exe -Algorithm SHA256
+Get-FileHash .\Anvil_0.3.1_x64-setup.exe -Algorithm SHA256
+Get-FileHash .\Anvil_0.3.1_x64_en-US.msi -Algorithm SHA256
 Get-FileHash .\anvil-windows.zip -Algorithm SHA256
 ```
