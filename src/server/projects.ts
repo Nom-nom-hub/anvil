@@ -30,6 +30,13 @@ export interface ServerMeta {
   secretName: string;
   /** Tool names added after the first build, shown with a "new" mark on the Tools page. */
   newTools?: string[];
+  /** True for a server created by importing an Anvil export zip. */
+  imported?: boolean;
+  importedAt?: string;
+  /** Slug named in the export zip this server came from. */
+  importedFrom?: string;
+  /** Slug the generated auth helper uses for its OS keychain service after a rename on import. */
+  keychainSlug?: string;
   lastError?: string;
 }
 
