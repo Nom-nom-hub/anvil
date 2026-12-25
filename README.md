@@ -186,8 +186,9 @@ src-tauri/         Tauri 2 Windows shell (Rust): starts the backend, shows the U
 src/server/        backend: providers, build pipeline, MCP client, secrets, HTTP API
 src/server/providers/  Ollama local/cloud + Anthropic/OpenAI/OpenRouter, one provider interface
 src/server/build/  spec, prompts, agent loop, scaffold, verify, security scan, docs, pipeline, templates
+templates/         files scaffolded into every generated MCP server
 web/               React 19 + Vite UI (built to web/dist)
-scripts/           bundle-server.mjs (Windows sidecar staging), stub-ollama.ts (dev only)
+scripts/           stub-ollama.ts (dev only), bundle-server.mjs (Windows sidecar staging)
 test/              vitest tests, stub LLM server and scripted builder
 ```
 
