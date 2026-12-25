@@ -163,11 +163,12 @@ jobs:
           - ``Anvil_${version}_x64_en-US.msi`` - MSI package for managed or scripted installs.
           - ``anvil-windows.zip`` - the installer, the MSI, a portable folder (``Anvil.exe`` plus its ``server`` folder) and ``README.md`` with install steps.
 
-          Changes in this build (v0.2.8):
-          - "Use this server" now works for servers that need a key. The entry written into Claude Desktop, Cursor or VS Code has an ``env`` block with the server's saved keys, read from Anvil's saved key store. The real key is written only into that app's config file and never into logs. The copyable entry shows the variable name with a masked value, and a plain line says the real key is written into the entry. If a required key is missing, one plain line names it and the entry is still written without it.
-          - "Export" on a built server writes one zip next to its folder (``<slug>-export.zip``): source, manifest, tools, tests and docs, with no keys, no dependencies and no build output.
-          - "Import" on the Servers list takes such a zip, installs and builds it, and adds it as a new server marked ``imported``. If the folder name already exists, the imported server gets a fresh name. A bad or unrelated zip shows one plain line and creates nothing. Imported servers open, list tools and work with "Use this server" like any other server.
-          - The top toolbar, dark look, one-line build status and page layout are unchanged. The test suite adds SSR checks for the masked env line and the export and import buttons.
+          Changes in this build (v0.2.9):
+          - "Test this server" on a built server's Tools page starts the built server the same way Claude Desktop or Cursor does: the real start command and env block, over stdio, in the server's folder. It performs the MCP handshake, asks for the tool list and calls each tool with its stored example input (or the smallest input its schema allows).
+          - A short summary sits at the top, such as "5 tools, 4 answered, 1 needs a key", with one line per tool and a check or cross plus one plain reason. A tool that needs a key not saved, or an input the owner must give, is skipped with a plain reason.
+          - If the server stops on start or fails the handshake, one plain line names what the server printed. Raw server output stays behind "Show details", with a "Copy details" button next to it.
+          - Saved keys are passed only in the env block. They are masked on screen and in the details text, and never written to the build log. A run stops after 60 seconds with one plain line, and no server process is left behind.
+          - The toolbar, dark look, one-line build status and page layout are unchanged. Tests cover a passing server, a server that stops on start, a missing key, a failing tool, an input the owner must give and a hanging server.
 
           The build is unsigned. Windows SmartScreen may warn the first time: choose More info, then Run anyway.
 
