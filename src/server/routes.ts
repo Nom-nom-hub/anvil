@@ -3,6 +3,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { STEP_DEFS, buildManager } from "./build/pipeline.js";
+import { templatesHealth } from "./build/templates.js";
 import { runProjectTests } from "./build/verify.js";
 import { callMcpTool, listMcpTools } from "./mcp.js";
 import { clearProviderKey, listProviderModels, publicConfig, saveModelConfig, testProviderConnection } from "./model-config.js";
@@ -102,7 +103,8 @@ async function handleApi(req: IncomingMessage, res: ServerResponse, url: URL): P
   const pathname = url.pathname;
 
   if (method === "GET" && pathname === "/api/health") {
-    sendJson(res, 200, { ok: true });
+    // `ok` says the server answers; `templates` says the project template files resolve from the server code.
+    sendJson(res, 200, { ok: true, templates: templatesHealth() });
     return;
   }
 
