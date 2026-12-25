@@ -15,6 +15,7 @@ const buildScreen = read("web/src/screens/BuildScreen.tsx");
 const connectScreen = read("web/src/screens/ConnectScreen.tsx");
 const testsScreen = read("web/src/screens/TestsScreen.tsx");
 const shipScreen = read("web/src/screens/ShipScreen.tsx");
+const serversScreen = read("web/src/screens/ServersScreen.tsx");
 const tauri = JSON.parse(read("src-tauri/tauri.conf.json")) as {
   version: string;
   app: { windows: Array<{ title: string; maximized?: boolean; decorations?: boolean; url?: string }> };
@@ -140,6 +141,18 @@ describe("desktop app frame", () => {
     expect(read("web/src/updater.ts")).toContain('invoke("quit_app")');
     expect(css).toMatch(/\.update-bar\{/);
     expect(css).toMatch(/\.dd-list\{/);
+  });
+
+  it("keeps server healing on the Servers page and shows the untrusted-output chip in the feed", () => {
+    expect(serversScreen).toContain("Check this server");
+    expect(serversScreen).toContain("Fix this server");
+    expect(serversScreen).toContain("Save fix");
+    expect(serversScreen).toContain("Undo fix");
+    expect(serversScreen).toContain("Untrusted text in result");
+    expect(buildScreen).toContain("Untrusted text in result");
+    expect(read("web/src/api.ts")).toContain("untrusted?: boolean");
+    expect(css).toMatch(/\.untrusted-chip\{/);
+    expect(css).toMatch(/\.heal-row td\{/);
   });
 
   it("ships templates inside the server resources and keeps versions in step", () => {

@@ -11,6 +11,7 @@ import {
   buildWriteSystemPrompt,
   isAllowedFixPath,
 } from "./prompts.js";
+import { guardUntrusted } from "../untrusted.js";
 import { extractJsonObject, normalizeSpec, serverSpecSchema, type ServerSpec } from "./spec.js";
 
 export type LogLevel = "info" | "accent" | "ok" | "warn" | "error" | "dim";
@@ -27,6 +28,8 @@ export interface ActivityDraft {
   detail?: string;
   callId?: string;
   durationMs?: number;
+  /** The result looked like prompt-injection text and was wrapped as untrusted data. */
+  untrusted?: boolean;
 }
 export type ActivityFn = (entry: ActivityDraft) => void;
 
@@ -268,13 +271,15 @@ export async function writeToolFiles(
         if (!target || !content || !target.startsWith("src/")) {
           log("dim", `  ignored ${call.name}${requested ? ` -> ${requested}` : ""}`);
           const reason = call.name !== "write_file" ? `Anvil asked for write_file, not ${call.name}.` : !requested ? "The tool call had no path." : !content ? "The tool call had no file content." : `Path "${requested}" is not under src/.`;
-          activity?.({ kind: "result", status: "fail", title: `${call.name} rejected`, text: reason });
-          messages.push({ role: "tool", toolCallId: call.id, name: call.name, content: `Rejected. Call write_file with path "${relPath}" and the complete file content.` });
+          const rejected = guardUntrusted(`Rejected. Call write_file with path "${relPath}" and the complete file content.`, `${call.name} result`);
+          activity?.({ kind: "result", status: "fail", title: `${call.name} rejected`, text: reason, ...(rejected.untrusted ? { untrusted: true } : {}) });
+          messages.push({ role: "tool", toolCallId: call.id, name: call.name, content: rejected.text });
           continue;
         }
         emitWrite(target, content, "model");
-        activity?.({ kind: "result", status: "ok", title: "Saved", text: `${target} (${linesOf(content)} lines)` });
-        messages.push({ role: "tool", toolCallId: call.id, name: call.name, content: `Saved ${target} (${linesOf(content)} lines).` });
+        const saved = guardUntrusted(`Saved ${target} (${linesOf(content)} lines).`, `${call.name} result`);
+        activity?.({ kind: "result", status: "ok", title: "Saved", text: `${target} (${linesOf(content)} lines)`, ...(saved.untrusted ? { untrusted: true } : {}) });
+        messages.push({ role: "tool", toolCallId: call.id, name: call.name, content: saved.text });
         if (target === relPath) done = true;
       }
     }
@@ -336,9 +341,10 @@ export async function fixProject(
   const mentioned = [...feedback.matchAll(/src\/tools\/[a-z0-9_]+\.ts|[a-z0-9_]+\.test\.ts/g)].map((match) => match[0]);
   const extra = mentioned.filter((rel) => rel.startsWith("src/tools/"));
   const files = collectFixFiles(projectDir, extra);
+  const guardedFeedback = guardUntrusted(feedback, "command output");
   const messages: ChatMessage[] = [
     { role: "system", content: FIX_SYSTEM_PROMPT },
-    { role: "user", content: buildFixPrompt(spec, files, feedback) },
+    { role: "user", content: buildFixPrompt(spec, files, guardedFeedback.text) },
   ];
   let writes = 0;
 
@@ -360,26 +366,31 @@ export async function fixProject(
     for (const call of response.toolCalls) {
       const args = parseArgs(call.arguments);
       const rel = typeof args?.path === "string" ? normalizeRel(args.path) : "";
-      activity?.({ kind: "tool", status: "ok", title: call.name, text: `${call.name} → ${rel || "(no path)"}` });
       if (call.name === "read_file") {
         const safe = isAllowedFixPath(rel) && fs.existsSync(path.join(projectDir, rel));
         const content = safe ? fs.readFileSync(path.join(projectDir, rel), "utf8").slice(0, 24_000) : "";
-        activity?.({ kind: "result", status: safe ? "ok" : "fail", title: safe ? "Read" : "Read rejected", text: safe ? `${rel} (${linesOf(content)} lines)` : `File not found or not readable: ${rel || "(empty path)"}` });
-        messages.push({ role: "tool", toolCallId: call.id, name: call.name, content: safe ? content : `File not found or not readable: ${rel || "(empty path)"}` });
+        const missing = `File not found or not readable: ${rel || "(empty path)"}`;
+        const guarded = guardUntrusted(safe ? content : missing, `read_file ${rel || "(empty path)"}`);
+        activity?.({ kind: "tool", status: "ok", title: call.name, text: `${call.name} → ${rel || "(no path)"}`, ...(guarded.untrusted ? { untrusted: true } : {}) });
+        activity?.({ kind: "result", status: safe ? "ok" : "fail", title: safe ? "Read" : "Read rejected", text: safe ? `${rel} (${linesOf(content)} lines)` : missing });
+        messages.push({ role: "tool", toolCallId: call.id, name: call.name, content: guarded.text });
         continue;
       }
+      activity?.({ kind: "tool", status: "ok", title: call.name, text: `${call.name} → ${rel || "(no path)"}` });
       const content = typeof args?.content === "string" ? args.content : "";
       if (call.name === "write_file" && rel && content && isAllowedFixPath(rel)) {
         emitWrite(rel, content, "model");
         writes += 1;
         roundWrites += 1;
         log("ok", `  model rewrote ${rel} (${linesOf(content)} lines)`);
-        activity?.({ kind: "result", status: "ok", title: "Saved", text: `${rel} (${linesOf(content)} lines)` });
-        messages.push({ role: "tool", toolCallId: call.id, name: call.name, content: `Saved ${rel}.` });
+        const saved = guardUntrusted(`Saved ${rel}.`, `${call.name} result`);
+        activity?.({ kind: "result", status: "ok", title: "Saved", text: `${rel} (${linesOf(content)} lines)`, ...(saved.untrusted ? { untrusted: true } : {}) });
+        messages.push({ role: "tool", toolCallId: call.id, name: call.name, content: saved.text });
       } else {
         const reason = call.name !== "write_file" ? `Anvil only accepts write_file and read_file here, not ${call.name}.` : !rel ? "The tool call had no path." : !content ? "The tool call had no file content." : `Path "${rel}" is not allowed for fixes.`;
-        activity?.({ kind: "result", status: "fail", title: `${call.name} rejected`, text: reason });
-        messages.push({ role: "tool", toolCallId: call.id, name: call.name, content: "Rejected: invalid arguments or path not allowed." });
+        const rejected = guardUntrusted("Rejected: invalid arguments or path not allowed.", `${call.name} result`);
+        activity?.({ kind: "result", status: "fail", title: `${call.name} rejected`, text: reason, ...(rejected.untrusted ? { untrusted: true } : {}) });
+        messages.push({ role: "tool", toolCallId: call.id, name: call.name, content: rejected.text });
       }
     }
     if (roundWrites === 0) {
