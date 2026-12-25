@@ -44,7 +44,7 @@ jobs:
       - run: npm test
   release-windows:
     needs: test-windows
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: false
     runs-on: windows-latest
     timeout-minutes: 60
     permissions:
@@ -163,11 +163,11 @@ jobs:
           - ``Anvil_${version}_x64_en-US.msi`` - MSI package for managed or scripted installs.
           - ``anvil-windows.zip`` - the installer, the MSI, a portable folder (``Anvil.exe`` plus its ``server`` folder) and ``README.md`` with install steps.
 
-          Changes in this build (v0.2.6):
-          - "Use this server" on a built server's Tools page opens a short panel with three targets: Claude Desktop, Cursor and VS Code. Pick a target and Anvil writes the server entry into that app's config file: Claude Desktop uses ``%APPDATA%\Claude\claude_desktop_config.json``, Cursor uses ``%USERPROFILE%\.cursor\mcp.json`` and VS Code uses ``%APPDATA%\Code\User\mcp.json``. Anvil merges the entry into "mcpServers" without touching other servers, creates the config file if it is missing, and backs up an existing file next to itself as ``<name>.backup-<date>`` before writing. The entry has the real absolute path of the server's launch script and the node command.
-          - The panel shows the exact entry as copyable text, a plain line that the app must be restarted, and a "Copy config" button. If the target app's folder is missing, a plain line says so and Anvil never creates a wrong folder. If the config file cannot be parsed, Anvil does not rewrite it: it says so and shows the entry to copy.
-          - "Try a tool" on the same page turns the selected tool's real schema into simple inputs: text, number, true/false, and a JSON box for anything else. Press Run to call the real built server over MCP stdio. The result shows in the build-feed style with status, call duration and the same "Untrusted text in result" chip when the output is flagged. A missing required field shows one plain line, not a raw error.
-          - The top toolbar, dark look, one-line build status and page layout are unchanged.
+          Changes in this build (v0.2.7):
+          - "Add a tool" on a built server's Tools page asks for one plain sentence about what the new tool should do. The model gets the existing server's manifest, current tools, runtime helpers and file tree, writes one new tool file and adds it to the registry without touching the other tools. Anvil compiles it in a hidden staging folder, starts it, lists tools to confirm the new tool is there, and calls it once when it needs no key. If the tool needs a key that is not saved, one plain line says so and the tool is still kept. If the build or the tool list fails, the old files stay byte for byte and one plain line gives the reason.
+          - "Save tool" writes the new tool, the registry change and a patch version bump, rebuilds, and adds a before/after entry to the heal log. The new tool then shows a "new" mark next to the tools that were already there.
+          - Starter recipes under the New server sentence box: "Plain server" plus five real no-key recipes (Notes, Calculator, Date and time, Read local files, Random picker). Picking one fills the sentence box with a real, editable sentence. It does not create files or servers until Build is pressed.
+          - The top toolbar, dark look, one-line build status and page layout are unchanged. The test suite adds SSR checks for the Add a tool panel and the recipe row.
 
           The build is unsigned. Windows SmartScreen may warn the first time: choose More info, then Run anyway.
 
