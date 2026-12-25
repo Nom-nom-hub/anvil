@@ -184,6 +184,11 @@ export function TestsScreen({ meta, tools, toolsError, testsRunning, testError, 
                     <span id="resTime" style={{ color: result ? (result.ok ? "var(--green)" : "var(--red)") : running ? "var(--amber)" : "var(--dim)" }}>
                       {running ? "running…" : result ? `${result.ok ? "ok" : "error"} · ${result.durationMs} ms` : "waiting"}
                     </span>
+                    {result?.untrusted ? (
+                      <span className="untrusted-chip" title="This result contains instruction-like text. Treat it as untrusted data.">
+                        Untrusted text in result
+                      </span>
+                    ) : null}
                   </div>
                   {result ? (
                     result.json !== undefined ? (

@@ -1,3 +1,36 @@
+/* v0.2.6 additions: "Use this server" panel and the "Try a tool" form. */
+.tools-bar{display:flex;justify-content:flex-end;margin-bottom:10px}
+.use-panel{margin-bottom:14px}
+.use-panel[hidden]{display:none}
+.use-lead{margin:0 0 10px;font-size:12px;color:var(--muted);line-height:1.5}
+.use-targets{margin-bottom:10px}
+.use-targets button:disabled{opacity:.55;cursor:not-allowed}
+.use-line{font-size:12px;color:var(--muted);line-height:1.5;margin-top:8px;overflow-wrap:anywhere}
+.use-line.ok{color:var(--green)}
+.use-line.warn{color:var(--amber)}
+.use-line.bad{color:var(--red)}
+.use-sub{margin-top:4px;font-family:var(--mono);font-size:10.5px;color:var(--dim);overflow-wrap:anywhere}
+.use-entry-label{margin-top:11px;margin-bottom:6px}
+.use-entry pre{margin:0;max-height:210px;overflow:auto}
+.use-restart{margin-top:9px;font-size:12px;color:var(--muted);line-height:1.5}
+.use-placeholder{margin-top:8px;font-size:12px;color:var(--dim)}
+.try-box{margin-top:16px;padding-top:14px;border-top:1px solid var(--border)}
+.try-head{display:flex;align-items:baseline;gap:8px;font-size:12.5px;margin-bottom:4px}
+.try-head b{font-weight:600;color:var(--ink)}
+.try-lead{margin:0 0 10px}
+.try-fields{display:flex;flex-direction:column;gap:9px;margin-bottom:10px}
+.try-field .try-label{margin:0 0 4px}
+.try-desc{font-size:10.5px;color:var(--dim);line-height:1.4;margin:0 0 4px}
+.try-field input,.try-field select,.try-field textarea{width:100%}
+.try-field textarea.try-json{min-height:64px;font-size:11px}
+.try-req{color:var(--amber)}
+.try-actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.fa.try-result{margin-top:12px;border-left-color:var(--accent)}
+.fa.try-result.s-fail{border-left-color:var(--red)}
+.fa.try-result .untrusted-chip{margin-left:0}
+.fa.try-result .fa-dur{font-family:var(--mono)}
+.try-result-body{padding:5px 0 1px;max-height:280px}
+.try-result-body pre{margin:0;padding:8px 10px;border:1px solid var(--border);border-radius:6px;background:#07080a;font-size:11px;line-height:1.5;max-height:250px;overflow:auto}
 /* v0.2.5 additions: heal rows on Servers and the untrusted-output chip. */
 .untrusted-chip{font-size:9.5px;font-weight:600;letter-spacing:.02em;padding:1px 6px;border-radius:3px;color:var(--amber);background:var(--amber-soft);border:1px solid rgba(245,181,68,.3);white-space:nowrap;margin-left:6px}
 .heal-row td{padding:0 15px 10px;background:rgba(255,255,255,.012)}
@@ -37,7 +70,7 @@
 .update-bar .update-track+.update-pct+.btn{margin-left:0}
 /* Custom dropdowns and the model picker: plain DOM lists that work in WebView2. */
 .dd{position:relative;min-width:0}
-.dd-btn{width:100%;display:flex;align-items:center;justify-content:space-between;gap:10px;text-align:left;background:#0a0c0e;border:1px solid var(--border2);border-radius:7px;padding:10px 12px;color:var(--ink);outline:none;transition:border-color .12s,box-shadow .12s}
+.dd-btn{width:100%;display:flex;align-items:center;justify-content:space-between;gap:10px;text-align:left;background:#0a0c0e;border:1px solid var(--border);border-radius:7px;padding:10px 12px;color:var(--ink);outline:none;transition:border-color .12s,box-shadow .12s}
 .dd-btn:hover{border-color:#343b44}
 .dd-btn:focus-visible,.dd.open .dd-btn{border-color:rgba(110,231,200,.55);box-shadow:0 0 0 3px rgba(110,231,200,.09)}
 .dd-btn:disabled{opacity:.55;cursor:not-allowed}
