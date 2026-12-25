@@ -56,7 +56,7 @@ npm start
    - **Ollama Cloud** — paste an API key from ollama.com. Anvil lists models from `https://ollama.com/v1/models`, or you can type one.
    - **Anthropic / OpenAI / OpenRouter** — base URL, key and model.
 3. Press **Test connection** (or **Save & use**, which saves and then makes the same real minimal call).
-4. The sidebar chip shows the active provider and model.
+4. The engine status at the right end of the top toolbar shows the active provider and model.
 
 Keys are stored with `@napi-rs/keyring` (Windows Credential Manager on Windows, Keychain on macOS, Secret Service on Linux).
 When no keychain is reachable (for example a headless Linux machine), Anvil falls back to `~/Anvil/secrets.json` with owner-only permissions.
@@ -112,9 +112,11 @@ The test suite has no real external model calls and is deterministic:
 - Timeout tests: a slow model stream that keeps sending data can run past the idle limit, a silent model fails with a plain message, and the default limits stay generous (`test/timeouts.test.ts`)
 - Ollama local and Ollama Cloud client tests against a local stub HTTP server that mimics `/api/tags`, `/api/models` and OpenAI-compatible streaming chat with tool calls
 - Anthropic streaming and tool-use tests against the same stub
+- Template resolver tests: the templates folder is found from the server code real path (never the working folder), the bundled layout `server/dist-server/server/build` resolves to `server/templates`, missing files give one plain message, and local file errors stay plain while model/API errors pass through (`test/templates.test.ts`)
+- App frame tests: no fake title bar and no sidebar, one toolbar row with the six tabs, the real window title per page, a maximized window, and templates listed in the server resources (`test/ui-shell.test.ts`)
 - A full end-to-end build test that runs the real pipeline, `npm install`, `tsc`, the generated test suite, a real MCP inspector call against a local mock API, release checks, zip export and the fix-and-retry loop. This test needs network access for `npm install` in the generated project.
 
-GitHub Actions (`.github/workflows/ci.yml`) runs typecheck, build and tests on `ubuntu-latest` and `windows-latest`. On every push to `main`, the `release-windows` job also builds the Windows desktop app and attaches `anvil-windows.zip` to the release named after the version in `package.json` (currently `v0.2.2`). Before the release is packed, the job checks that the NSIS install and the MSI payload contain the `server` folder, starts the built `portable/Anvil.exe` on the runner, waits for `/api/health` to answer `{"ok":true}`, checks that the window opened and went to the app, then closes it. If a runner has no WebView2 runtime, that launch check prints a warning and is skipped.
+GitHub Actions (`.github/workflows/ci.yml`) runs typecheck, build and tests on `ubuntu-latest` and `windows-latest`. On every push to `main`, the `release-windows` job also builds the Windows desktop app and attaches four files to the release named after the version in `package.json` (currently `v0.2.3`): `Anvil-Setup.exe` (stable name), the versioned NSIS setup exe, the versioned MSI, and `anvil-windows.zip`. Before the release is packed, the job checks that the NSIS install, the MSI payload and the portable folder contain the `server` folder and every file of the repo `templates` tree under `server/templates` (`templates/project/vitest.config.ts` included), starts the built `portable/Anvil.exe` on the runner, waits for `/api/health` to answer `ok=true` with `templates.ok=true` from `portable/server/templates` and the full template file count, checks that the window opened maximized with the title `Anvil — new server`, checks that the served app bundle renders the toolbar with no fake title bar or sidebar, then closes it. If a runner has no WebView2 runtime, that launch check prints a warning and is skipped.
 
 ### Stub Ollama (development only)
 
@@ -124,17 +126,26 @@ Use real Ollama or a real API key for actual builds.
 
 ## Windows desktop app
 
-Download `anvil-windows.zip` from the [v0.2.2 release](https://github.com/Nom-nom-hub/anvil/releases/tag/v0.2.2).
-It holds the NSIS installer, the MSI, a portable folder and `README.md` with install steps.
+Download from the [v0.2.3 release](https://github.com/Nom-nom-hub/anvil/releases/tag/v0.2.3):
+
+- [`Anvil-Setup.exe`](https://github.com/Nom-nom-hub/anvil/releases/latest/download/Anvil-Setup.exe) — the Windows installer (stable name; same file as the versioned setup exe)
+- `Anvil_0.2.3_x64-setup.exe` — the same NSIS installer under its versioned name
+- `Anvil_0.2.3_x64_en-US.msi` — the MSI package
+- `anvil-windows.zip` — the installer, the MSI, a portable `Anvil.exe` with its `server` folder (which now includes `templates`), and `README.md` with install steps
+
+You do not need the zip to install Anvil.
 
 Anvil for Windows is a small Tauri 2 shell in `src-tauri/`:
 
-- The window opens at once on a dark startup screen (`web/public/shell.html`, embedded in the app) and says "Starting Anvil…". The shell then picks a free local port, finds the bundled server folder (`resource_dir()/server`, then next to the exe, then `portable/server`, then parent folders; `node.exe`, `dist-server/server/index.js` and `web/dist/index.html` must exist), and starts the backend (`node.exe` + `dist-server/server/index.js`, started with `ANVIL_SHELL=1`). The window goes to `http://127.0.0.1:<port>/` only after `GET /api/health` answers `{"ok":true}`. `startAnvilServer()` in `src/server/lifecycle.ts` is the same code path the browser dev server uses.
-- The shell waits up to 180 s for the health check and keeps the startup screen text updated meanwhile. If the backend exits during the wait, the shell starts it again on a fresh port, up to 2 times. If it still fails (or the server folder is missing), the window shows one plain sentence, the path of the log file, and **Retry** and **Quit** buttons.
+- The app has no drawn title bar and no sidebar. The real Windows title bar is the only title bar, and one compact toolbar row under it holds plain-text tabs ("New server", "Servers", "Tools", "Inspector & tests", "Package", "Model API") with the engine status ("Ready", "Starting…" or the error) at the right end.
+- The window opens maximized at once on a dark startup screen (`web/public/shell.html`, embedded in the app) and says "Starting Anvil…". It keeps the normal Windows title bar and the app draws no title bar of its own. The shell picks a free local port, finds the bundled server folder (`resource_dir()/server`, then next to the exe, then `portable/server`, then parent folders; `node.exe`, `dist-server/server/index.js`, `web/dist/index.html` and `templates/example-tool.ts` must exist), and starts the backend (`node.exe` + `dist-server/server/index.js`, started with `ANVIL_SHELL=1`). The window goes to `http://127.0.0.1:<port>/` only after `GET /api/health` answers `ok=true` with `templates.ok=true`. `startAnvilServer()` in `src/server/lifecycle.ts` is the same code path the browser dev server uses.
+- The shell waits up to 180 s for the health check and keeps the startup screen text updated meanwhile. If the server answers but reports missing template files (`templates.ok=false`), the shell stops it and shows the plain template message: "Anvil could not start the project template. A file it needs is missing from the install. Reinstall Anvil." If the backend exits during the wait, the shell starts it again on a fresh port, up to 2 times. If it still fails (or the server folder is missing), the window shows one plain sentence, the path of the log file, and **Retry** and **Quit** buttons.
 - Backend stdout/stderr and each startup step (chosen port, server folder, file checks, health checks) are appended to `%USERPROFILE%\Anvil\logs\backend.log`.
 - On quit it sends `POST /api/shutdown`, waits for the backend to stop, and kills it only if it does not exit. The shell's pure lookup and URL logic is in `src-tauri/src/shell_core.rs` with Rust unit tests, run on the Windows CI jobs with `cargo test --manifest-path src-tauri/Cargo.toml --lib`.
 - Model calls have no total wall-clock limit. A call is only stopped when the model sends nothing at all for 30 minutes (override with `ANVIL_MODEL_IDLE_MS`), or when the app cancels it. Commands in the build loop get generous limits (`BUILD_TIMEOUTS` in `src/server/build/verify.ts`: 15 min install, 5 min build, 5 min tests).
-- The window title is "Anvil" and the minimum size is 1100 x 720.
+- The window title is "Anvil" at startup, then the app sets the real OS title per page through the desktop shell: "Anvil — new server", "Anvil — servers", "Anvil — tools", "Anvil — inspector & tests", "Anvil — package", "Anvil — model API". The minimum size is 1100 x 720.
+- Project templates live in the repo `templates/` folder. `scripts/bundle-server.mjs` copies them to `server/templates`, so they sit inside `server` in the portable folder, the NSIS install and the MSI. `src/server/build/templates.ts` finds them from the real path of the server module (`server/dist-server/server/build/templates.js` → `server/templates`, or `src/server/build/templates.ts` → repo `templates`), never from the working folder or the exe folder. `GET /api/health` reports `templates: { ok, path, files, missing }`.
+- If a build stops for a local reason (missing template file, or a local file error such as `ENOENT`, `EACCES` or `ENOSPC`), the feed and the error panel show one plain sentence. The file path and error code go to the log file only. Model and API errors are still shown as they are.
 - Data stays in `%USERPROFILE%\Anvil`: `servers\` for generated projects and `config.json` for provider settings (no keys). Keys go to the Windows Credential Manager, with `secrets.json` in the same folder as fallback.
 - The build is unsigned. The startup routes are tested in `test/lifecycle.test.ts`; the Windows build runs in CI because the Tauri bundle targets `windows-latest`.
 
@@ -143,7 +154,7 @@ Build the Windows app locally on Windows:
 ```powershell
 npm ci
 npm run build
-npm run bundle:server   # draws the icon set, copies backend, UI and node.exe into src-tauri/server
+npm run bundle:server   # draws the icon set, copies backend, UI, templates and node.exe into src-tauri/server
 npm run tauri build     # NSIS, MSI and Anvil.exe in src-tauri/target/release/bundle
 ```
 
@@ -153,7 +164,7 @@ npm run tauri build     # NSIS, MSI and Anvil.exe in src-tauri/target/release/bu
 src-tauri/         Tauri 2 Windows shell (Rust): starts the backend, shows the UI, stops the backend
 src/server/        backend: providers, build pipeline, MCP client, secrets, HTTP API
 src/server/providers/  Ollama local/cloud + Anthropic/OpenAI/OpenRouter, one provider interface
-src/server/build/  spec, prompts, agent loop, scaffold, verify, security scan, docs, pipeline
+src/server/build/  spec, prompts, agent loop, scaffold, verify, security scan, docs, pipeline, templates
 templates/         files scaffolded into every generated MCP server
 web/               React 19 + Vite UI (built to web/dist)
 scripts/           stub-ollama.ts (dev only), bundle-server.mjs (Windows sidecar staging)
