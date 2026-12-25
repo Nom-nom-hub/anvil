@@ -1,20 +1,13 @@
-import fs from "node:fs";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
 import type { ServerSpec, SpecTool } from "./spec.js";
 import type { ToolSchema } from "../providers/types.js";
-
-const templatesDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../templates");
+import { readTemplateFile } from "./templates.js";
 
 let cachedExample: string | undefined;
 
+/** Example tool template, resolved from the server code itself. A missing file fails the build plainly. */
 export function exampleToolFile(): string {
   if (cachedExample === undefined) {
-    try {
-      cachedExample = fs.readFileSync(path.join(templatesDir, "example-tool.ts"), "utf8").trim();
-    } catch {
-      cachedExample = "";
-    }
+    cachedExample = readTemplateFile("example-tool.ts").trim();
   }
   return cachedExample;
 }
