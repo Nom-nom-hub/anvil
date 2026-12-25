@@ -75,6 +75,12 @@ RULES
 - Local tools must return the same result for the same input: the generated snapshot test calls each tool twice with exampleInput. Do not use the system clock or unseeded random values. Take a seed, a date or an id as input instead. A notes tool must replace a note with the same id.
 - For a local-only brief, still return the full spec shape with 2 to 6 focused tools. Keep descriptions plain and say that the server works locally and needs no key.`;
 
+export const LOCAL_FILE_HELPER_PROMPT = `- import { readLocalFile } from "../local.js";
+  Exact signature: readLocalFile(relativePath: string, maxChars = 8000): { path: string; content: string; truncated: boolean }
+  It returns an object, NOT a string. Always read the file text through .content.
+  Worked example line (reading a data file): const { content } = readLocalFile("data/notes.json", 8000); const data = JSON.parse(content);
+  Never assign readLocalFile(...) to a string, return it as a string, pass it directly to JSON.parse or a string method, or compare it as a string. For example, readLocalFile("data/notes.txt").split("\\n") is wrong; readLocalFile("data/notes.txt").content.split("\\n") is right.`;
+
 export const FIX_SYSTEM_PROMPT = `You are Anvil's MCP engineer fixing a generated TypeScript MCP server that failed verification.
 
 - Call read_file({ path }) to inspect project files and write_file({ path, content }) to replace a file with its complete new content.
@@ -83,6 +89,7 @@ export const FIX_SYSTEM_PROMPT = `You are Anvil's MCP engineer fixing a generate
 - Tool files in src/tools/*.ts must import only "zod", "../tool.js" and (for local file tools) "../local.js", export default defineTool({...}), declare strict inputSchema and outputSchema with z.strictObject, call ctx.request only for API calls, and never call fetch, read process.env, import node: modules directly or hardcode secrets or full URLs.
 - Keep tool names, file paths, inputSchema and outputSchema shapes intact. Do not use z.any, z.unknown or passthrough. If an output field does not match, fix the handler return values to fit outputSchema. Do NOT delete, skip or weaken tests to make them pass. Do not edit test files that start with // anvil:generated.
 - If a tool file has a TypeScript error, rewrite the whole file. Writing several files in one reply is fine.
+- readLocalFile(relativePath: string, maxChars = 8000): { path: string; content: string; truncated: boolean } returns an object, not a string. Always use .content, for example: const { content } = readLocalFile("data/notes.json", 8000); const data = JSON.parse(content);. Never pass the result directly to JSON.parse or a string method.
 - Reply only with tool calls (write_file / read_file). No prose.`;
 
 export function buildWriteSystemPrompt(): string {
@@ -117,6 +124,30 @@ FILE RULES (TypeScript strict, ESM, Node 22)
   - return a plain JSON-serialisable object that matches outputSchema exactly. Trim raw API responses to useful fields (ids, statuses, amounts, urls, names). Use null when a field is absent and its schema is .nullable(). Never return secrets or raw card or bank data.
 - Local tools must be deterministic for exampleInput: no Date.now(), no new Date() without an input date, no Math.random() without a seed. Take a date, a seed or an id as input instead.
 - Keep the file under 120 lines. Use ctx.request<{ data?: Array<{ id?: string; ... }> }>(...) or ctx.request<{ data?: { ... } }>(...) so tsc checks the fields and types you read from the response.
+
+SCAFFOLD HELPERS (exact signatures and shapes)
+You may import only defineTool from "../tool.js" and readLocalFile from "../local.js". The other scaffold exports are used by the generated server, not by tool files; do not import them directly.
+- import { defineTool } from "../tool.js";
+  defineTool(definition: { name: string; title: string; description: string; inputSchema: ZodObject; outputSchema: ZodObject; exampleInput: Record<string, unknown>; annotations: { readOnlyHint?: boolean; destructiveHint?: boolean; idempotentHint?: boolean; openWorldHint?: boolean }; timeoutMs: number; retries: number; handler(args, ctx): Promise<output> }): ToolDefinition
+- handler(args, ctx) receives ctx: ToolContext = { readonly baseUrl: string; hasSecret(name: string): boolean; knownSecrets(): string[]; request<T = unknown>(options: HttpRequestOptions): Promise<T> }.
+- HttpRequestOptions = { method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE"; path: string; query?: Record<string, string | number | boolean | undefined | null>; body?: unknown; secret?: string; timeoutMs?: number; retries?: number; idempotent?: boolean; headers?: Record<string, string> }.
+  ctx.request method defaults to "GET" when omitted. ctx.request returns Promise<T> (the parsed JSON body).
+- import { readLocalFile } from "../local.js";
+  readLocalFile(relativePath: string, maxChars = 8000): { path: string; content: string; truncated: boolean }
+  It returns an object, NOT a string. Always read the file text through .content. The default maxChars is 8000 and the helper caps it at 20000; path is the normalized relative path inside the server folder; truncated is true when the file was longer than maxChars.
+  Worked example line (reading a data file): const { content } = readLocalFile("data/notes.json", 8000); const data = JSON.parse(content);
+  Never assign readLocalFile(...) to a string, return it as a string, pass it directly to JSON.parse or a string method, or compare it as a string. For example, readLocalFile("data/notes.txt").split("\\n") is wrong; readLocalFile("data/notes.txt").content.split("\\n") is right. To return the whole file, return { path: file.path, content: file.content, truncated: file.truncated } or the fields your outputSchema declares.
+- Other scaffold exports (used internally by the generated server; do not import in tool files):
+  executeTool(definition: ToolDefinition, rawArgs: unknown, ctx: ToolContext): Promise<{ content: Array<{ type: "text"; text: string }>; structuredContent?: Record<string, unknown>; isError?: boolean }>
+  createContext(options?: { baseUrl?: string; timeoutMs?: number; retries?: number; retryBaseDelayMs?: number; fetchImpl?: typeof fetch }): ToolContext
+  parseRetryAfter(value: string | null): number | undefined
+  DEFAULT_RETRY_STATUSES: Set<number> (429, 500, 502, 503, 504)
+  new ToolError(code: "INVALID_INPUT" | "INVALID_OUTPUT" | "AUTH_MISSING" | "UNAUTHORIZED" | "FORBIDDEN" | "NOT_FOUND" | "RATE_LIMITED" | "TIMEOUT" | "UPSTREAM_ERROR" | "NETWORK_ERROR" | "BLOCKED_URL" | "CONFIG_ERROR" | "INTERNAL_ERROR", message: string, options?: { status?: number; retryable?: boolean; cause?: unknown })
+  toToolError(error: unknown): ToolError; errorPayload(error: unknown): { ok: false; error: { code: ToolErrorCode; message: string } }
+  REDACTED = "[REDACTED]"; redactString(input: string, secrets?: Array<string | undefined | null>): string; redactValue(value: unknown, secrets?: Array<string | undefined | null>): unknown
+  readSecret(name: string): string | undefined; hasSecret(name: string): boolean; saveSecret(name: string, value: string): void
+  config: { baseUrl: string; timeoutMs: number; retries: number; retryBaseDelayMs: number }
+  SERVER_NAME: string; SERVER_VERSION: string; createMcpServer(ctx?: ToolContext): McpServer
 
 EXAMPLE OF A CORRECT FILE:
 ${exampleToolFile()}`;
@@ -162,11 +193,25 @@ export function buildFixPrompt(spec: ServerSpec, files: Array<{ path: string; co
     .join("\n\n");
   return `The generated project for ${spec.displayName} (${spec.packageName}) failed verification.
 
-REAL ERROR OUTPUT (from npm run build / npm test):
+REAL ERROR OUTPUT (from npm run build / npm test / tool set compile check):
 ${feedback.slice(0, 7000)}
 
 CURRENT FILES:
 ${fileSections}
 
 Fix the errors with write_file calls (and read_file if you need another file). Return only tool calls.`;
+}
+
+/** Second model call in one fix step: read results are already in the conversation; ask for the edit. */
+export function buildFixRetryPrompt(spec: ServerSpec, feedback: string, files: Array<{ path: string }>): string {
+  const shown = files.map((file) => `- ${file.path}`).join("\n");
+  return `Your last reply did not change any file. Do not call read_file again. Use the file contents already shown in this conversation (CURRENT FILES and any read_file results above) and the exact error below.
+
+REAL ERROR OUTPUT (exact):
+${feedback.slice(0, 7000)}
+
+FILES SHOWN IN THIS CONVERSATION:
+${shown}
+
+Call write_file now with the complete corrected file content that fixes the exact error. For ${spec.packageName}, make the smallest change that works.`;
 }

@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { listProjectFiles, type ServerMeta } from "./projects.js";
+import { LOCAL_FILE_HELPER_PROMPT } from "./build/prompts.js";
 
 /** Exact reply shape Anvil asks for, repeated in the request and every retry. */
 export const ADD_TOOL_FORMAT = [
@@ -33,7 +34,8 @@ FILE RULES (TypeScript strict, ESM, Node 22)
 - annotations: read tools { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true }; write tools { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true }; destructive tools { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true }.
 - Pick a unique snake_case name that is not one of the existing tools. timeoutMs 10000. retries 2 for read, 0 or 1 for write and destructive.
 - If the tool needs the existing server API, call ONLY ctx.request({...}) with real paths for that API and the existing secret name. Never put arguments into the host. Type the response fields you read and return a plain JSON-serialisable object that matches outputSchema exactly. Do not return raw API objects.
-- If the tool works locally on this computer, do NOT call ctx.request and do not ask for a key. Use plain TypeScript. For files inside the server's own folder, call readLocalFile(relativePath, maxChars) from "../local.js".
+- If the tool works locally on this computer, do NOT call ctx.request and do not ask for a key. Use plain TypeScript. For files inside the server's own folder, use readLocalFile from "../local.js" with the exact signature and rules below.
+${LOCAL_FILE_HELPER_PROMPT}
 - Local tools must be deterministic for exampleInput: the generated snapshot test calls each tool twice. Do not use Date.now(), new Date() without an input date, or Math.random() without a seed. Take a date, a seed or an id as input instead.
 - Do not edit other tool files, registry, tests or package files.`;
 

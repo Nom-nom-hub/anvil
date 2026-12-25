@@ -170,11 +170,11 @@ jobs:
           - ``Anvil_${version}_x64_en-US.msi`` - MSI package for managed or scripted installs.
           - ``anvil-windows.zip`` - the installer, the MSI, a portable folder (``Anvil.exe`` plus its ``server`` folder) and ``README.md`` with install steps.
 
-          Changes in this build (v0.3.4):
-          - The live build feed is now a full-width panel at the bottom of the build screen with real reading height (and most of the height on a narrow window). It follows new lines by itself; scrolling up shows Jump to latest, and pressing it or scrolling back to the bottom resumes following. A finished or failed build keeps the feed where it is. The dark look, colours and toolbar are unchanged.
-          - Model requests and build waits have no time limit. While waiting, the feed header shows a plain running timer (Working, 12m 40s) and a Stop button; only Stop cancels the active model request or child command. A request that dies on its own shows the real reason once. The 60-second limit stays only on Test this server.
-          - Add a tool accepts fenced blocks, prose around the file, one file or a whole patch, and files whose first line is not an import. The request states the exact format; hyphenated names become snake_case; parse failures make up to three more real model calls with the parse error and quoted failed reply. If all three retries fail, it says plainly what the model sent back and keeps the old files until Save.
-          - Includes all v0.3.3 changes: embedded templates with restore and Repair, exact tool paths with repair and hard import gates, and real stdio startup and tools/list errors.
+          Changes in this build (v0.3.5):
+          - The tool-file prompt now states every scaffold helper with exact signatures and shapes, including readLocalFile(relativePath: string, maxChars = 8000): { path: string; content: string; truncated: boolean }. Tool code must use .content, never treat the result as a string, and the prompt includes a worked example line for reading a data file.
+          - Before verification, Anvil scans every generated tool file for known readLocalFile helper misuse and repairs a missing .content directly without a model call. A set-wide check over all generated tool files catches remaining helper misuse and repairs it before the first verification.
+          - The fix step can read files first, gets the read contents shown back in the same fix step, and then edits in up to two model calls. A read-only reply no longer uses up a fix attempt. An empty fix gets one immediate retry with the file contents and exact error; the same-error stop applies only after a real file change failed.
+          - Includes all v0.3.4 changes: the full-width live feed with follow and Jump to latest, no model or build time limit, and the broader Add a tool parser.
 
           The build is unsigned. Windows SmartScreen may warn the first time: choose More info, then Run anyway.
 

@@ -171,6 +171,550 @@ export function formatMissingImports(missing: MissingSourceImport[]): string {
     .join("\n");
 }
 
+export interface HelperRepair {
+  path: string;
+  line: number;
+  change: string;
+}
+
+export interface ToolSetIssue {
+  file: string;
+  line: number;
+  column: number;
+  message: string;
+}
+
+interface SourceScan {
+  mask: string;
+  templateExpressions: Array<{ start: number; end: number }>;
+}
+
+/** Blanks comments and string/template text while keeping string interpolation code and source length. */
+function scanSource(source: string): SourceScan {
+  const out = source.split("");
+  const templateExpressions: Array<{ start: number; end: number }> = [];
+  let i = 0;
+  const blank = (from: number, to: number): void => {
+    const end = Math.min(source.length, to);
+    for (let k = Math.max(0, from); k < end; k += 1) {
+      if (out[k] !== "\n" && out[k] !== "\r") out[k] = " ";
+    }
+  };
+  function scanTemplate(): void {
+    out[i] = " ";
+    i += 1;
+    while (i < source.length) {
+      const ch = source[i]!;
+      if (ch === "\\") {
+        blank(i, i + 2);
+        i = Math.min(source.length, i + 2);
+        continue;
+      }
+      if (ch === "`") {
+        out[i] = " ";
+        i += 1;
+        return;
+      }
+      if (ch === "$" && source[i + 1] === "{") {
+        out[i] = " ";
+        out[i + 1] = " ";
+        i += 2;
+        const start = i;
+        scanCode(true);
+        templateExpressions.push({ start, end: Math.max(start, i - 1) });
+        continue;
+      }
+      if (ch !== "\n" && ch !== "\r") out[i] = " ";
+      i += 1;
+    }
+  }
+  function scanCode(stopAtBrace: boolean): void {
+    let depth = 0;
+    while (i < source.length) {
+      const ch = source[i]!;
+      if (stopAtBrace && ch === "{") {
+        depth += 1;
+        i += 1;
+        continue;
+      }
+      if (stopAtBrace && ch === "}") {
+        if (depth === 0) {
+          out[i] = " ";
+          i += 1;
+          return;
+        }
+        depth -= 1;
+        i += 1;
+        continue;
+      }
+      if (ch === "/" && source[i + 1] === "/") {
+        const start = i;
+        i += 2;
+        while (i < source.length && source[i] !== "\n" && source[i] !== "\r") i += 1;
+        blank(start, i);
+        continue;
+      }
+      if (ch === "/" && source[i + 1] === "*") {
+        const start = i;
+        i += 2;
+        while (i < source.length && !(source[i] === "*" && source[i + 1] === "/")) i += 1;
+        i = Math.min(source.length, i + 2);
+        blank(start, i);
+        continue;
+      }
+      if (ch === '"' || ch === "'") {
+        const quote = ch;
+        const start = i;
+        i += 1;
+        while (i < source.length) {
+          if (source[i] === "\\") {
+            i += 2;
+            continue;
+          }
+          if (source[i] === quote) {
+            i += 1;
+            break;
+          }
+          if (source[i] === "\n" || source[i] === "\r") break;
+          i += 1;
+        }
+        blank(start, i);
+        continue;
+      }
+      if (ch === "`") {
+        scanTemplate();
+        continue;
+      }
+      i += 1;
+    }
+  }
+  scanCode(false);
+  return { mask: out.join(""), templateExpressions };
+}
+
+const STRING_FILE_PROPERTIES = new Set([
+  "length",
+  "trim",
+  "trimStart",
+  "trimEnd",
+  "split",
+  "slice",
+  "substring",
+  "substr",
+  "toLowerCase",
+  "toUpperCase",
+  "startsWith",
+  "endsWith",
+  "includes",
+  "indexOf",
+  "lastIndexOf",
+  "replace",
+  "replaceAll",
+  "match",
+  "matchAll",
+  "search",
+  "charAt",
+  "charCodeAt",
+  "codePointAt",
+  "padStart",
+  "padEnd",
+  "repeat",
+  "localeCompare",
+  "normalize",
+  "concat",
+  "at",
+]);
+const STRING_SINKS = new Set(["JSON.parse", "String", "Buffer.from", "encodeURIComponent", "decodeURIComponent", "parseInt", "parseFloat"]);
+const OBJECT_FILE_PROPERTIES = new Set(["path", "content", "truncated"]);
+const HELPER_RESULT_SHAPE = "'{ path: string; content: string; truncated: boolean; }'";
+
+interface CallSite {
+  name: string;
+  start: number;
+  open: number;
+  close: number;
+  args: Array<{ start: number; end: number }>;
+}
+
+function escapeRegex(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function findMatchingParen(mask: string, open: number): number {
+  let depth = 0;
+  for (let i = open; i < mask.length; i += 1) {
+    if (mask[i] === "(") depth += 1;
+    else if (mask[i] === ")") {
+      depth -= 1;
+      if (depth === 0) return i;
+    }
+  }
+  return mask.length - 1;
+}
+
+function splitArguments(mask: string, open: number, close: number): Array<{ start: number; end: number }> {
+  const args: Array<{ start: number; end: number }> = [];
+  let start = open + 1;
+  let depth = 0;
+  const pushSpan = (from: number, to: number): void => {
+    let a = from;
+    let b = to;
+    while (a < b && /\s/.test(mask[a]!)) a += 1;
+    while (b > a && /\s/.test(mask[b - 1]!)) b -= 1;
+    if (a < b) args.push({ start: a, end: b });
+  };
+  for (let i = open + 1; i < close; i += 1) {
+    const ch = mask[i]!;
+    if (ch === "(" || ch === "[" || ch === "{") depth += 1;
+    else if (ch === ")" || ch === "]" || ch === "}") depth -= 1;
+    else if (ch === "," && depth === 0) {
+      pushSpan(start, i);
+      start = i + 1;
+    }
+  }
+  pushSpan(start, close);
+  return args;
+}
+
+function findCalls(mask: string): CallSite[] {
+  const calls: CallSite[] = [];
+  const skip = new Set(["if", "for", "while", "switch", "catch", "function", "return", "typeof"]);
+  const re = /\b([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*)\s*\(/g;
+  let match: RegExpExecArray | null;
+  while ((match = re.exec(mask)) !== null) {
+    const name = match[1]!;
+    if (skip.has(name)) continue;
+    const open = match.index + match[0].length - 1;
+    const close = findMatchingParen(mask, open);
+    if (close <= open) continue;
+    calls.push({ name, start: match.index, open, close, args: splitArguments(mask, open, close) });
+  }
+  return calls;
+}
+
+function containingCallArg(calls: CallSite[], pos: number): { call: CallSite; argIndex: number } | undefined {
+  let best: { call: CallSite; argIndex: number } | undefined;
+  for (const call of calls) {
+    if (pos <= call.open || pos >= call.close) continue;
+    const argIndex = call.args.findIndex((arg) => pos >= arg.start && pos < arg.end);
+    if (argIndex < 0) continue;
+    if (!best || call.close - call.open < best.call.close - best.call.open) best = { call, argIndex };
+  }
+  return best;
+}
+
+function stripDefault(param: string): string {
+  let depth = 0;
+  for (let i = 0; i < param.length; i += 1) {
+    const ch = param[i]!;
+    if (ch === "(" || ch === "[" || ch === "{" || ch === "<") depth += 1;
+    else if (ch === ")" || ch === "]" || ch === "}" || ch === ">") depth = Math.max(0, depth - 1);
+    else if (ch === "=" && depth === 0) return param.slice(0, i);
+  }
+  return param;
+}
+
+function stringParamIndexes(paramsText: string): Set<number> {
+  const indexes = new Set<number>();
+  const parts: string[] = [];
+  let start = 0;
+  let depth = 0;
+  for (let i = 0; i < paramsText.length; i += 1) {
+    const ch = paramsText[i]!;
+    if (ch === "(" || ch === "[" || ch === "{" || ch === "<") depth += 1;
+    else if (ch === ")" || ch === "]" || ch === "}" || ch === ">") depth = Math.max(0, depth - 1);
+    else if (ch === "," && depth === 0) {
+      parts.push(paramsText.slice(start, i));
+      start = i + 1;
+    }
+  }
+  parts.push(paramsText.slice(start));
+  parts.forEach((part, index) => {
+    const cleaned = stripDefault(part).trim().replace(/^\.\.\./, "");
+    const match = /^[A-Za-z_$][\w$]*\s*\??\s*:\s*([\s\S]+)$/.exec(cleaned);
+    if (!match) return;
+    const type = match[1]!.replace(/\s+/g, " ").trim();
+    if (/\bstring\b/.test(type) && !/\b(?:any|unknown)\b/.test(type)) indexes.add(index);
+  });
+  return indexes;
+}
+
+function localStringFunctions(source: string, mask: string): Map<string, Set<number>> {
+  const map = new Map<string, Set<number>>();
+  const add = (name: string, params: string): void => {
+    const indexes = stringParamIndexes(params);
+    if (indexes.size > 0) map.set(name, indexes);
+  };
+  const fnRe = /\bfunction\s+([A-Za-z_$][\w$]*)\s*\(/g;
+  let match: RegExpExecArray | null;
+  while ((match = fnRe.exec(mask)) !== null) {
+    const open = match.index + match[0].length - 1;
+    const close = findMatchingParen(mask, open);
+    if (close > open) add(match[1]!, source.slice(open + 1, close));
+  }
+  const arrowRe = /\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*(?:async\s*)?\(/g;
+  while ((match = arrowRe.exec(mask)) !== null) {
+    const open = match.index + match[0].length - 1;
+    const close = findMatchingParen(mask, open);
+    if (close <= open) continue;
+    const tail = mask.slice(close + 1, close + 120);
+    if (!/^\s*(?::[^=]+)?=>/.test(tail)) continue;
+    add(match[1]!, source.slice(open + 1, close));
+  }
+  return map;
+}
+
+function localFileHelperNames(source: string): string[] {
+  const names = new Set<string>();
+  for (const match of source.matchAll(/import\s*\{([^}]*)\}\s*from\s*["']\.\.\/local\.js["']/g)) {
+    for (const part of match[1]!.split(",")) {
+      const bits = part.trim().split(/\s+as\s+/);
+      if (bits[0]?.trim() === "readLocalFile") names.add((bits[1] ?? "readLocalFile").trim());
+    }
+  }
+  if (names.size === 0) names.add("readLocalFile");
+  return [...names].filter(Boolean);
+}
+
+function lineColumnAt(source: string, pos: number): { line: number; column: number } {
+  const before = source.slice(0, pos);
+  const line = before.split(/\r?\n/).length;
+  const lastNewline = Math.max(before.lastIndexOf("\n"), before.lastIndexOf("\r"));
+  return { line, column: pos - lastNewline };
+}
+
+interface HelperFixEdit {
+  start: number;
+  end: number;
+  line: number;
+  change: string;
+}
+
+interface AliasInfo {
+  name: string;
+  declaredString: boolean;
+  declStart: number;
+  initEnd: number;
+}
+
+function analyzeHelperUsage(rel: string, source: string): { fixes: HelperFixEdit[]; issues: ToolSetIssue[] } {
+  const { mask, templateExpressions } = scanSource(source);
+  const calls = findCalls(mask);
+  const localStrings = localStringFunctions(source, mask);
+  const helperNames = localFileHelperNames(source);
+  const helperRe = new RegExp(`\\b(?:${helperNames.map(escapeRegex).join("|")})\\s*\\(`, "g");
+  const fixes: HelperFixEdit[] = [];
+  const issues: ToolSetIssue[] = [];
+  const fixedAt = new Set<number>();
+  const issueKeys = new Set<string>();
+  const addFix = (pos: number, change: string): void => {
+    if (fixedAt.has(pos)) return;
+    fixedAt.add(pos);
+    fixes.push({ start: pos, end: pos, line: lineColumnAt(source, pos).line, change });
+  };
+  const addIssue = (pos: number, message: string): void => {
+    const { line, column } = lineColumnAt(source, pos);
+    const key = `${line}:${column}:${message}`;
+    if (issueKeys.has(key)) return;
+    issueKeys.add(key);
+    issues.push({ file: rel, line, column, message });
+  };
+  const postfixAfter = (end: number): { prop: string; dot: number } | undefined => {
+    let j = end;
+    while (j < mask.length && (mask[j] === " " || mask[j] === "\t")) j += 1;
+    if (mask[j] !== ".") return undefined;
+    const dot = j;
+    j += 1;
+    while (j < mask.length && (mask[j] === " " || mask[j] === "\t")) j += 1;
+    const match = /^[A-Za-z_$][\w$]*/.exec(mask.slice(j));
+    if (!match) return undefined;
+    return { prop: match[0], dot };
+  };
+  const inTemplate = (pos: number): boolean => templateExpressions.some((range) => pos >= range.start && pos < range.end);
+  const missingContentIssue = "error TS2345: Argument of type " + HELPER_RESULT_SHAPE + " is not assignable to parameter of type 'string'.";
+  const propertyIssue = (prop: string): string =>
+    `error TS2339: Property '${prop}' does not exist on type ${HELPER_RESULT_SHAPE}. Did you mean 'content'?`;
+
+  let match: RegExpExecArray | null;
+  while ((match = helperRe.exec(mask)) !== null) {
+    const callStart = match.index;
+    const open = match.index + match[0].length - 1;
+    const close = findMatchingParen(mask, open);
+    if (close <= open) continue;
+    const exprEnd = close + 1;
+    const post = postfixAfter(exprEnd);
+    if (post && OBJECT_FILE_PROPERTIES.has(post.prop)) continue;
+    if (post && STRING_FILE_PROPERTIES.has(post.prop)) {
+      addFix(exprEnd, `added .content before .${post.prop}`);
+      addIssue(callStart, propertyIssue(post.prop));
+      continue;
+    }
+    const argCtx = containingCallArg(calls, callStart);
+    if (argCtx && STRING_SINKS.has(argCtx.call.name) && argCtx.argIndex === 0) {
+      addFix(exprEnd, `added .content for ${argCtx.call.name}() argument`);
+      addIssue(callStart, missingContentIssue);
+      continue;
+    }
+    if (argCtx && localStrings.get(argCtx.call.name)?.has(argCtx.argIndex)) {
+      addIssue(callStart, missingContentIssue);
+      continue;
+    }
+    if (inTemplate(callStart)) {
+      addFix(exprEnd, "added .content in template literal");
+      addIssue(callStart, missingContentIssue);
+    }
+  }
+
+  const aliases: AliasInfo[] = [];
+  const declRe = /\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*(?::\s*([A-Za-z_$][\w$<>[\]| .]*?))?\s*=\s*/g;
+  let decl: RegExpExecArray | null;
+  while ((decl = declRe.exec(mask)) !== null) {
+    const name = decl[1]!;
+    let p = decl.index + decl[0].length;
+    while (p < mask.length && /\s/.test(mask[p]!)) p += 1;
+    let helper: string | undefined;
+    for (const helperName of helperNames) {
+      if (!mask.startsWith(helperName, p)) continue;
+      const afterName = mask.slice(p + helperName.length);
+      if (/^\s*\(/.test(afterName)) {
+        helper = helperName;
+        break;
+      }
+    }
+    if (!helper) continue;
+    const spacesAfterName = mask.slice(p + helper.length).match(/^\s*/)?.[0].length ?? 0;
+    const open = p + helper.length + spacesAfterName;
+    const close = findMatchingParen(mask, open);
+    if (close <= open) continue;
+    const initEnd = close + 1;
+    if (postfixAfter(initEnd)) continue;
+    aliases.push({
+      name,
+      declaredString: /\bstring\b/.test(decl[2] ?? ""),
+      declStart: decl.index,
+      initEnd,
+    });
+  }
+
+  for (const alias of aliases) {
+    if (alias.declaredString) {
+      addFix(alias.initEnd, `added .content to ${alias.name} (declared as string)`);
+      addIssue(alias.declStart, missingContentIssue);
+      continue;
+    }
+    const useRe = new RegExp(`\\b${escapeRegex(alias.name)}\\b`, "g");
+    let use: RegExpExecArray | null;
+    while ((use = useRe.exec(mask)) !== null) {
+      const pos = use.index;
+      if (pos < alias.initEnd) continue;
+      const charBefore = pos > 0 ? mask[pos - 1] : "";
+      if (charBefore === ".") continue;
+      const useEnd = pos + alias.name.length;
+      const post = postfixAfter(useEnd);
+      if (post && OBJECT_FILE_PROPERTIES.has(post.prop)) continue;
+      if (post && STRING_FILE_PROPERTIES.has(post.prop)) {
+        addFix(useEnd, `added .content to ${alias.name} before .${post.prop}`);
+        addIssue(pos, propertyIssue(post.prop));
+        continue;
+      }
+      const argCtx = containingCallArg(calls, pos);
+      if (argCtx && STRING_SINKS.has(argCtx.call.name) && argCtx.argIndex === 0) {
+        addFix(useEnd, `added .content to ${alias.name} for ${argCtx.call.name}() argument`);
+        addIssue(pos, missingContentIssue);
+        continue;
+      }
+      if (argCtx && localStrings.get(argCtx.call.name)?.has(argCtx.argIndex)) {
+        addIssue(pos, missingContentIssue);
+        continue;
+      }
+      if (inTemplate(pos)) {
+        addFix(useEnd, `added .content to ${alias.name} in template literal`);
+        addIssue(pos, missingContentIssue);
+        continue;
+      }
+      let before = pos - 1;
+      while (before >= 0 && /\s/.test(mask[before]!)) before -= 1;
+      let after = useEnd;
+      while (after < mask.length && /\s/.test(mask[after]!)) after += 1;
+      if ((mask[before] === "+" && mask[before - 1] !== "+") || (mask[after] === "+" && mask[after + 1] !== "+")) {
+        addFix(useEnd, `added .content to ${alias.name} for string concatenation`);
+        addIssue(pos, missingContentIssue);
+      }
+    }
+  }
+
+  return { fixes, issues };
+}
+
+/**
+ * Scans every generated tool file for known readLocalFile helper misuse and applies the
+ * direct fixes Anvil knows from the scaffold shape (missing .content) without a model call.
+ */
+export function repairHelperMisuse(projectDir: string): HelperRepair[] {
+  const repairs: HelperRepair[] = [];
+  const toolsDir = path.join(projectDir, "src", "tools");
+  let names: string[] = [];
+  try {
+    names = fs.readdirSync(toolsDir).filter((name) => name.endsWith(".ts")).sort();
+  } catch {
+    return repairs;
+  }
+  for (const name of names) {
+    const rel = `src/tools/${name}`;
+    const abs = path.join(projectDir, rel);
+    let source: string;
+    try {
+      source = fs.readFileSync(abs, "utf8");
+    } catch {
+      continue;
+    }
+    const analysis = analyzeHelperUsage(rel, source);
+    if (analysis.fixes.length === 0) continue;
+    let updated = source;
+    const applied = new Set<number>();
+    for (const fix of [...analysis.fixes].sort((a, b) => b.start - a.start)) {
+      if (applied.has(fix.start)) continue;
+      applied.add(fix.start);
+      updated = `${updated.slice(0, fix.start)}.content${updated.slice(fix.start)}`;
+      repairs.push({ path: rel, line: fix.line, change: fix.change });
+    }
+    if (updated !== source) fs.writeFileSync(abs, updated, "utf8");
+  }
+  return repairs;
+}
+
+/**
+ * Set-wide compile-shaped check over all generated tool files. It reads every file as
+ * one set against the scaffold's real helper shapes, so helper misuse that needs a model
+ * edit (for example an indirect readLocalFile value passed to a string helper) is caught
+ * before the first verification run.
+ */
+export function checkGeneratedToolSet(projectDir: string): ToolSetIssue[] {
+  const issues: ToolSetIssue[] = [];
+  const toolsDir = path.join(projectDir, "src", "tools");
+  let names: string[] = [];
+  try {
+    names = fs.readdirSync(toolsDir).filter((name) => name.endsWith(".ts")).sort();
+  } catch {
+    return issues;
+  }
+  for (const name of names) {
+    const rel = `src/tools/${name}`;
+    let source: string;
+    try {
+      source = fs.readFileSync(path.join(projectDir, rel), "utf8");
+    } catch {
+      continue;
+    }
+    issues.push(...analyzeHelperUsage(rel, source).issues);
+  }
+  return issues;
+}
+
+export function formatToolSetIssues(issues: ToolSetIssue[]): string {
+  return issues.map((issue) => `${issue.file}(${issue.line},${issue.column}): ${issue.message}`).join("\n");
+}
+
 export type ToolRepair =
   | { action: "rename"; from: string; to: string }
   | { action: "write"; to: string }
@@ -390,7 +934,7 @@ export function failureSignature(feedback: string): string {
 export function plainBuildFailureMessage(
   projectDir: string,
   feedback: string,
-  options: { repeated: boolean; attempts: number },
+  options: { repeated: boolean; attempts: number; emptyFix?: boolean },
 ): string {
   const missing = parseMissingFile(feedback, projectDir);
   if (options.repeated) {
@@ -398,6 +942,10 @@ export function plainBuildFailureMessage(
       return `The build stopped because the same error happened again. The file ${missing} is missing from the project. The project folder is ${projectDir}. Open the folder to fix that file, then press Build again.`;
     }
     return `The build stopped because the same error happened again. The project folder is ${projectDir}. Open the folder to see the error, then press Build again.`;
+  }
+  if (options.emptyFix) {
+    const missingLine = missing ? ` The file ${missing} is missing from the project.` : "";
+    return `The build stopped because the model did not change any file after reading the files and retrying the fix with the exact error.${missingLine} The project folder is ${projectDir}. Open it to see the error, then press Build again.`;
   }
   if (missing) {
     return `The build could not finish because the file ${missing} is missing from the project. The project folder is ${projectDir}. Open the folder to fix that file, then press Build again.`;

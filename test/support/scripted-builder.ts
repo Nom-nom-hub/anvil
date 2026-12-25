@@ -173,6 +173,50 @@ ${request}
 ${crashOnLoad}`;
 }
 
+/** A local file tool that reads package.json, used to exercise the helper-misuse paths. */
+function helperToolSource(tool: SpecTool, mode: "direct" | "indirect" | "correct"): string {
+  const helperFn =
+    mode === "indirect"
+      ? `
+function packageText(raw: string): string {
+  return raw;
+}`
+      : "";
+  const valueExpr =
+    mode === "direct"
+      ? "packageFile.length"
+      : mode === "indirect"
+        ? "packageText(packageFile).length"
+        : "packageFile.content.length";
+  return `import { z } from "zod";
+import { defineTool } from "../tool.js";
+import { readLocalFile } from "../local.js";
+${helperFn}
+
+const inputSchema = z.strictObject({});
+
+const outputSchema = z.strictObject({
+  length: z.number().int().min(0),
+});
+
+export default defineTool({
+  name: ${JSON.stringify(tool.name)},
+  title: ${JSON.stringify(tool.title)},
+  description: ${JSON.stringify(tool.description)},
+  inputSchema,
+  outputSchema,
+  exampleInput: {},
+  annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  timeoutMs: ${tool.timeoutMs},
+  retries: ${tool.retries},
+  async handler() {
+    const packageFile = readLocalFile("package.json", 8000);
+    return { length: ${valueExpr} };
+  },
+});
+`;
+}
+
 export interface ScriptedBuilderOptions {
   /** The first write of src/tools/list_customers.ts contains a TypeScript error, to exercise the fix loop. */
   brokenFirstWrite?: boolean;
@@ -186,12 +230,18 @@ export interface ScriptedBuilderOptions {
   startupCrashFirst?: boolean;
   /** Every write and fix keeps importing ../missing.js, so the same TS2307 repeats. */
   alwaysBrokenImport?: boolean;
+  /** First write misuses readLocalFile directly in list_customers and indirectly in get_invoice; fix reads src/local.ts before writing. */
+  helperMisuseFirstWrite?: boolean;
+  /** Verification fails once, then the fix step sends empty replies twice (no file change after the retry). */
+  emptyFix?: boolean;
 }
 
 /** Fake provider that plays the Anvil spec + implementation + fix prompts deterministically. */
 export function createScriptedBuilder(options: ScriptedBuilderOptions = {}): FakeProvider {
   let toolWrites = 0;
   let fixHandlerError = false;
+  let helperFixReadRequested = false;
+  let helperFixWritten = false;
 
   const handler = (request: ChatRequest): ChatResponse => {
     const system = request.messages.find((message) => message.role === "system")?.content ?? "";
@@ -202,6 +252,23 @@ export function createScriptedBuilder(options: ScriptedBuilderOptions = {}): Fak
     }
 
     if (system.includes("failed verification")) {
+      if (options.emptyFix === true) {
+        return assistantText("I could not change a file for this error.");
+      }
+      if (options.helperMisuseFirstWrite === true && !helperFixWritten) {
+        const hasLocalRead = request.messages.some(
+          (message) => message.role === "tool" && message.name === "read_file" && message.content.includes("export function readLocalFile"),
+        );
+        if (!hasLocalRead && !helperFixReadRequested) {
+          helperFixReadRequested = true;
+          return assistantToolCalls([{ id: "call_fix_read_local", name: "read_file", args: { path: "src/local.ts" } }], "I need to check the local helper shape first.");
+        }
+        helperFixWritten = true;
+        const helperTool = STRIPE_SPEC.tools.find((item) => item.name === "get_invoice") ?? STRIPE_SPEC.tools[0]!;
+        return assistantToolCalls([
+          { id: "call_fix_write_get_invoice", name: "write_file", args: { path: "src/tools/get_invoice.ts", content: helperToolSource(helperTool, "correct") } },
+        ]);
+      }
       const mentioned = lastUser.match(/(?:dist|src)\/tools\/([a-z0-9_]+)\.(?:ts|js)/g) ?? [];
       const names = mentioned.map((item) => item.replace(/^(?:dist|src)\/tools\//, "").replace(/\.(?:ts|js)$/, ""));
       const wanted = options.alwaysBrokenImport || lastUser.includes("startup crash test") ? "list_customers" : (names[0] ?? "list_customers");
@@ -209,7 +276,11 @@ export function createScriptedBuilder(options: ScriptedBuilderOptions = {}): Fak
       const rel = `src/tools/${tool.name}.ts`;
       const brokenImport = options.alwaysBrokenImport === true;
       const broken = options.alwaysBroken === true;
-      return assistantToolCalls([{ id: "call_fix_1", name: "write_file", args: { path: rel, content: toolSource(STRIPE_SPEC, tool, { broken, missingImport: brokenImport }) } }]);
+      const fixContent = toolSource(STRIPE_SPEC, tool, { broken, missingImport: brokenImport });
+      // The always-broken modes must make a real file change so the same-error stop
+      // is reached after a changed file fails verification again.
+      const content = broken || brokenImport ? `${fixContent}\n// fix attempt\n` : fixContent;
+      return assistantToolCalls([{ id: "call_fix_1", name: "write_file", args: { path: rel, content } }]);
     }
 
     if (system.includes("You write ONE TypeScript file for one MCP tool")) {
@@ -221,11 +292,17 @@ export function createScriptedBuilder(options: ScriptedBuilderOptions = {}): Fak
       if (broken) fixHandlerError = true;
       const crashOnLoad = options.startupCrashFirst === true && toolWrites === 0;
       toolWrites += 1;
+      const content =
+        options.helperMisuseFirstWrite === true && tool.name === "list_customers"
+          ? helperToolSource(tool, "direct")
+          : options.helperMisuseFirstWrite === true && tool.name === "get_invoice"
+            ? helperToolSource(tool, "indirect")
+            : toolSource(STRIPE_SPEC, tool, { broken, crashOnLoad, missingImport: options.alwaysBrokenImport === true });
       return assistantToolCalls([
         {
           id: `call_write_${toolWrites}`,
           name: "write_file",
-          args: { path: rel, content: toolSource(STRIPE_SPEC, tool, { broken, crashOnLoad, missingImport: options.alwaysBrokenImport === true }) },
+          args: { path: rel, content },
         },
       ]);
     }

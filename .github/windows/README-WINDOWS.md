@@ -1,4 +1,4 @@
-# Anvil for Windows (v0.3.4)
+# Anvil for Windows (v0.3.5)
 
 Anvil is a local desktop app that builds and verifies MCP servers with your own model API.
 Nothing is sent anywhere except the model provider you choose.
@@ -9,9 +9,9 @@ You do not need this zip to install Anvil. The release has the installers as sep
 
 | File | What it is |
 | --- | --- |
-| `Anvil-Setup.exe` | The Windows installer under a stable name. Same file as `Anvil_0.3.4_x64-setup.exe`. |
-| `Anvil_0.3.4_x64-setup.exe` | NSIS installer for Windows 10 and Windows 11 (x64). Installs for the current user and adds a Start menu entry. |
-| `Anvil_0.3.4_x64_en-US.msi` | MSI package for the same app, for managed or scripted installs. |
+| `Anvil-Setup.exe` | The Windows installer under a stable name. Same file as `Anvil_0.3.5_x64-setup.exe`. |
+| `Anvil_0.3.5_x64-setup.exe` | NSIS installer for Windows 10 and Windows 11 (x64). Installs for the current user and adds a Start menu entry. |
+| `Anvil_0.3.5_x64_en-US.msi` | MSI package for the same app, for managed or scripted installs. |
 | `anvil-windows.zip` | The NSIS installer, the MSI, a portable copy and this README. |
 
 The portable copy is `portable/Anvil.exe` plus `portable/server/`. Keep the `server` folder next to
@@ -23,7 +23,7 @@ choose **More info**, then **Run anyway**.
 
 ## Install and run
 
-1. Run `Anvil-Setup.exe` (or `Anvil_0.3.4_x64-setup.exe`) and follow the installer.
+1. Run `Anvil-Setup.exe` (or `Anvil_0.3.5_x64-setup.exe`) and follow the installer.
 2. Open **Anvil** from the Start menu.
 3. The window opens maximized, with the normal Windows title bar and no sidebar. A dark
    "Starting Anvil…" screen appears at once. The window then opens the app with one toolbar row
@@ -53,6 +53,13 @@ downloads it if it is missing.
 ## In-app updates
 
 On launch, and when you press **Check for updates** on the Model API screen, Anvil asks GitHub for the latest release. If a newer version exists, a small bar under the toolbar says "Anvil <version> is ready" with the size and an **Update** button. Press **Update** to download the installer (you see a progress bar and can press **Cancel**). Anvil checks the file, waits for the old backend and `Anvil.exe` to exit, runs the new installer silently with `/S /UPDATE`, closes, and opens the new version by itself. Your servers, models and keys stay in `%USERPROFILE%\Anvil` and in Windows Credential Manager. Anvil never installs an update unless you press **Update**.
+
+## What changed in v0.3.5
+
+- The tool-file prompt now states the exact scaffold helper signatures and shapes, including `readLocalFile(relativePath: string, maxChars = 8000): { path: string; content: string; truncated: boolean }` with the rule to use `.content` and a worked example line for reading a data file. The fix and Add a tool prompts state the same helper rule.
+- Before verification, Anvil scans every generated tool file for known `readLocalFile` helper misuse and repairs a missing `.content` directly without a model call. It also runs a set-wide check over all generated tool files so remaining helper misuse is caught and fixed before the first verification.
+- The fix step can read files first, gets the read contents shown back in the same fix step, and then edits in up to two model calls. A read-only reply no longer uses up a fix attempt. An empty fix gets one immediate retry with the file contents and exact error; the same-error stop applies only after a real file change failed.
+- Includes all v0.3.4 changes: the full-width live feed with follow and Jump to latest, no model or build time limit, and the broader Add a tool parser.
 
 ## What changed in v0.3.4
 
@@ -167,7 +174,7 @@ The release notes list a SHA-256 checksum for each of the four Windows files. Ch
 
 ```powershell
 Get-FileHash .\Anvil-Setup.exe -Algorithm SHA256
-Get-FileHash .\Anvil_0.3.4_x64-setup.exe -Algorithm SHA256
-Get-FileHash .\Anvil_0.3.4_x64_en-US.msi -Algorithm SHA256
+Get-FileHash .\Anvil_0.3.5_x64-setup.exe -Algorithm SHA256
+Get-FileHash .\Anvil_0.3.5_x64_en-US.msi -Algorithm SHA256
 Get-FileHash .\anvil-windows.zip -Algorithm SHA256
 ```

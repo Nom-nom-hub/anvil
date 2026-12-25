@@ -365,4 +365,87 @@ describe("end-to-end build with a scripted provider (real install, build, tests,
     expect(view?.error).toContain(dir);
     expect(logDump(buildId)).toContain("stopping now");
   });
+
+  it("repairs direct helper misuse without a model call and fixes indirect helper misuse before attempt 1 after reading src/local.ts", async () => {
+    const provider = createScriptedBuilder({ helperMisuseFirstWrite: true });
+    const { buildId } = buildManager.start({ brief: BRIEF }, { provider, model: "fake-builder", providerId: "ollama-local", label: "Ollama local" });
+    const done = await waitForDone(buildId);
+    const view = buildManager.get(buildId);
+
+    expect(done.status, logDump(buildId)).toBe("ready");
+    expect(view?.metrics.attempts).toBe(1);
+    const { dir } = getServer(done.slug);
+    const fixedDirect = fs.readFileSync(path.join(dir, "src", "tools", "list_customers.ts"), "utf8");
+    const fixedIndirect = fs.readFileSync(path.join(dir, "src", "tools", "get_invoice.ts"), "utf8");
+    expect(fixedDirect).toContain("packageFile.content.length");
+    expect(fixedDirect).not.toContain("packageFile.length");
+    expect(fixedIndirect).toContain("packageFile.content.length");
+    expect(fixedIndirect).not.toContain("packageText(packageFile)");
+
+    const logs = logDump(buildId);
+    expect(logs).toContain("repaired helper misuse in src/tools/list_customers.ts");
+    expect(logs).toContain("tool set compile check failed before verification");
+    expect(logs).toContain("tool set compile check passed after the fix");
+    expect(logs).not.toContain("TypeScript build failed");
+
+    const feed = view?.activity ?? [];
+    expect(feed.some((entry) => entry.kind === "write" && entry.title === "Repair helper usage" && entry.text.includes("src/tools/list_customers.ts"))).toBe(true);
+    expect(
+      feed.some(
+        (entry) =>
+          entry.title === "Tool set compile check failed" &&
+          entry.status === "fail" &&
+          entry.text.includes("src/tools/get_invoice.ts") &&
+          entry.text.includes("TS2345"),
+      ),
+    ).toBe(true);
+    expect(feed.some((entry) => entry.title === "Verification attempt 1 of 3 passed")).toBe(true);
+    expect(feed.some((entry) => entry.title.startsWith("Verification attempt 1 of 3 failed"))).toBe(false);
+
+    const fixCalls = provider.calls.filter((call) => (call.messages[0]?.content ?? "").includes("failed verification"));
+    expect(fixCalls).toHaveLength(2);
+    expect(fixCalls[0]?.tools?.map((tool) => tool.name)).toEqual(["write_file", "read_file"]);
+    expect(fixCalls[1]?.tools?.map((tool) => tool.name)).toEqual(["write_file"]);
+    const readResult = fixCalls[1]?.messages.find((message) => message.role === "tool" && message.name === "read_file");
+    expect(readResult && readResult.role === "tool" ? readResult.content : "").toContain("export function readLocalFile");
+    const retryPrompt = fixCalls[1]?.messages.filter((message) => message.role === "user").at(-1);
+    const retryText = retryPrompt && retryPrompt.role === "user" ? retryPrompt.content : "";
+    expect(retryText).toContain("Your last reply did not change any file");
+    expect(retryText).toContain("TS2345");
+    expect(retryText).toContain("get_invoice.ts");
+  });
+
+  it("retries an empty fix once with the exact error and file contents, then stops without rerunning verification", async () => {
+    const provider = createScriptedBuilder({ brokenFirstWrite: true, emptyFix: true });
+    const { buildId } = buildManager.start({ brief: BRIEF }, { provider, model: "fake-builder", providerId: "ollama-local", label: "Ollama local" });
+    const done = await waitForDone(buildId);
+    const view = buildManager.get(buildId);
+    const { dir } = getServer(done.slug);
+
+    expect(done.status).toBe("failed");
+    expect(view?.metrics.attempts).toBe(1);
+    const fixCalls = provider.calls.filter((call) => (call.messages[0]?.content ?? "").includes("failed verification"));
+    expect(fixCalls).toHaveLength(2);
+    const second = fixCalls[1]!;
+    const retryPrompt = second.messages.filter((message) => message.role === "user").at(-1);
+    const retryText = retryPrompt && retryPrompt.role === "user" ? retryPrompt.content : "";
+    expect(retryText).toContain("Your last reply did not change any file");
+    expect(retryText).toContain("Type 'string' is not assignable to type 'number'");
+    expect(retryText).toContain("src/tools/list_customers.ts");
+    expect(second.messages.some((message) => message.role === "user" && message.content.includes("CURRENT FILES"))).toBe(true);
+
+    const feed = view?.activity ?? [];
+    expect(feed.filter((entry) => entry.kind === "attempt" && entry.status === "fail" && entry.title.startsWith("Verification attempt"))).toHaveLength(1);
+    expect(feed.some((entry) => entry.title.startsWith("Verification attempt 2"))).toBe(false);
+    const finalError = feed.find((entry) => entry.kind === "error");
+    expect(finalError?.title).toBe("Build stopped: the model did not change any file");
+    expect(finalError?.text).toContain("did not change any file");
+    expect(finalError?.text).toContain(dir);
+    expect(view?.error).toContain("did not change any file");
+
+    const logs = logDump(buildId);
+    expect(logs).toContain("the model did not change any file after the retry; stopping now");
+    expect(logs).not.toContain("Running verification again as-is");
+    expect(logs).not.toContain("the same error happened again on attempt 2");
+  });
 });

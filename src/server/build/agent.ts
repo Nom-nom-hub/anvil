@@ -7,6 +7,7 @@ import {
   SPEC_SYSTEM_PROMPT,
   WRITE_FILE_TOOL,
   buildFixPrompt,
+  buildFixRetryPrompt,
   buildToolPrompt,
   buildWriteSystemPrompt,
   isAllowedFixPath,
@@ -362,8 +363,10 @@ function collectFixFiles(projectDir: string, extraPaths: string[]): Array<{ path
 }
 
 /**
- * Sends the real build or test error back to the model. The model can read files and
- * rewrite them. Returns the number of files the model rewrote.
+ * Sends the real build or test error back to the model. One fix step gets up to two
+ * model calls: a read-only reply is shown its file contents back in the same step and
+ * then asked for the edit; an empty reply gets an immediate retry with the file
+ * contents and exact error. Returns the number of files whose content really changed.
  */
 export async function fixProject(
   provider: Provider,
@@ -384,31 +387,73 @@ export async function fixProject(
     { role: "system", content: FIX_SYSTEM_PROMPT },
     { role: "user", content: buildFixPrompt(spec, files, guardedFeedback.text) },
   ];
-  let writes = 0;
+  const changedFiles = new Set<string>();
+  let readAny = false;
 
-  for (let round = 1; round <= 6; round += 1) {
+  for (let callIndex = 1; callIndex <= 2; callIndex += 1) {
     if (signal?.aborted) throw new ModelRequestError("Build stopped.");
-    const roundStarted = Date.now();
+    const callStarted = Date.now();
     let response: ChatResponse;
     try {
-      response = await callModel(provider, model, { stage: `Fix the build errors (fix round ${round})`, messages, tools: [WRITE_FILE_TOOL, READ_FILE_TOOL], maxTokens: 16000, temperature: 0.1, activity, signal }, log);
+      response = await callModel(
+        provider,
+        model,
+        {
+          stage: `Fix the build errors (fix call ${callIndex} of 2)`,
+          messages,
+          // Call 1 can read and write. Call 2 asks for the edit only: read results are already in the conversation.
+          tools: callIndex === 1 ? [WRITE_FILE_TOOL, READ_FILE_TOOL] : [WRITE_FILE_TOOL],
+          maxTokens: 16000,
+          temperature: 0.1,
+          activity,
+          signal,
+        },
+        log,
+      );
     } catch (error) {
       if (signal?.aborted) throw error;
       const message = messageOf(error);
       throw error instanceof ModelRequestError ? error : new ModelRequestError(message, error);
     }
+
     if (response.toolCalls.length === 0) {
-      const why = response.content.trim().length > 0 ? `the reply had text but no tool call: ${response.content.trim().replace(/\s+/g, " ").slice(0, 200)}` : "the reply was empty";
-      log("dim", `  fix round ${round}: the model requested no file changes (${why})`);
-      activity?.({ kind: "result", status: "fail", title: `Fix round ${round}: no file changes`, text: `The model did not ask for a file change: ${why}`, startedAt: roundStarted, durationMs: Date.now() - roundStarted });
+      const why =
+        response.content.trim().length > 0
+          ? `the reply had text but no tool call: ${response.content.trim().replace(/\s+/g, " ").slice(0, 200)}`
+          : "the reply was empty";
+      log("dim", `  fix call ${callIndex}/2: the model requested no file changes (${why})`);
+      activity?.({
+        kind: "result",
+        status: "fail",
+        title: `Fix call ${callIndex}/2: no file changes`,
+        text: `The model did not ask for a file change: ${why}`,
+        startedAt: callStarted,
+        durationMs: Date.now() - callStarted,
+      });
+      messages.push({ role: "assistant", content: response.content || "(no tool call)" });
+      if (callIndex === 1) {
+        messages.push({ role: "user", content: buildFixRetryPrompt(spec, guardedFeedback.text, files) });
+        continue;
+      }
       break;
     }
+
     messages.push({ role: "assistant", content: response.content, toolCalls: response.toolCalls });
-    let roundWrites = 0;
+    let callWrites = 0;
+    let callReads = 0;
     for (const call of response.toolCalls) {
       const args = parseArgs(call.arguments);
       const rel = typeof args?.path === "string" ? normalizeRel(args.path) : "";
       if (call.name === "read_file") {
+        if (callIndex > 1) {
+          const rejected = guardUntrusted(
+            "Rejected. The file contents are already shown above. Call write_file now with the corrected file content.",
+            `${call.name} result`,
+          );
+          activity?.({ kind: "result", status: "fail", title: "read_file rejected", text: "Call write_file now; the file contents are already shown above.", ...(rejected.untrusted ? { untrusted: true } : {}) });
+          messages.push({ role: "tool", toolCallId: call.id, name: call.name, content: rejected.text });
+          continue;
+        }
         const safe = isAllowedFixPath(rel) && fs.existsSync(path.join(projectDir, rel));
         const content = safe ? fs.readFileSync(path.join(projectDir, rel), "utf8").slice(0, 24_000) : "";
         const missing = `File not found or not readable: ${rel || "(empty path)"}`;
@@ -416,33 +461,85 @@ export async function fixProject(
         activity?.({ kind: "tool", status: "ok", title: call.name, text: `${call.name} → ${rel || "(no path)"}`, ...(guarded.untrusted ? { untrusted: true } : {}) });
         activity?.({ kind: "result", status: safe ? "ok" : "fail", title: safe ? "Read" : "Read rejected", text: safe ? `${rel} (${linesOf(content)} lines)` : missing });
         messages.push({ role: "tool", toolCallId: call.id, name: call.name, content: guarded.text });
+        callReads += 1;
+        readAny = true;
         continue;
       }
       activity?.({ kind: "tool", status: "ok", title: call.name, text: `${call.name} → ${rel || "(no path)"}` });
       const content = typeof args?.content === "string" ? args.content : "";
       if (call.name === "write_file" && rel && content && isAllowedFixPath(rel)) {
         const exactRel = rel.startsWith("src/tools/") ? routeToolWrite(rel, content, spec) : rel;
+        let existing: string | undefined;
+        try {
+          existing = fs.readFileSync(path.join(projectDir, exactRel), "utf8");
+        } catch {
+          existing = undefined;
+        }
+        if (existing === content) {
+          log("dim", `  ignored unchanged write to ${exactRel}`);
+          activity?.({ kind: "result", status: "fail", title: "No file change", text: `${exactRel} already has this content.` });
+          const unchanged = guardUntrusted(
+            `No change: ${exactRel} already has this content. Write the corrected complete file content.`,
+            `${call.name} result`,
+          );
+          messages.push({ role: "tool", toolCallId: call.id, name: call.name, content: unchanged.text });
+          continue;
+        }
         if (exactRel !== rel) log("warn", `  the model wrote ${rel}; saved it as ${exactRel} (the name the registry imports)`);
         emitWrite(exactRel, content, "model");
-        writes += 1;
-        roundWrites += 1;
+        changedFiles.add(exactRel);
+        callWrites += 1;
         log("ok", `  model rewrote ${exactRel} (${linesOf(content)} lines)`);
         const saved = guardUntrusted(`Saved ${exactRel}.`, `${call.name} result`);
         activity?.({ kind: "result", status: "ok", title: "Saved", text: `${exactRel} (${linesOf(content)} lines)`, ...(saved.untrusted ? { untrusted: true } : {}) });
         messages.push({ role: "tool", toolCallId: call.id, name: call.name, content: saved.text });
       } else {
-        const reason = call.name !== "write_file" ? `Anvil only accepts write_file and read_file here, not ${call.name}.` : !rel ? "The tool call had no path." : !content ? "The tool call had no file content." : `Path "${rel}" is not allowed for fixes.`;
+        const reason =
+          call.name !== "write_file"
+            ? `Anvil only accepts write_file and read_file here, not ${call.name}.`
+            : !rel
+              ? "The tool call had no path."
+              : !content
+                ? "The tool call had no file content."
+                : `Path "${rel}" is not allowed for fixes.`;
         const rejected = guardUntrusted("Rejected: invalid arguments or path not allowed.", `${call.name} result`);
         activity?.({ kind: "result", status: "fail", title: `${call.name} rejected`, text: reason, ...(rejected.untrusted ? { untrusted: true } : {}) });
         messages.push({ role: "tool", toolCallId: call.id, name: call.name, content: rejected.text });
       }
     }
-    if (roundWrites === 0) {
-      log("dim", `  fix round ${round}: no files changed`);
-      activity?.({ kind: "result", status: "fail", title: `Fix round ${round}: no files changed`, text: "The model asked for reads or invalid paths only, so no file changed.", startedAt: roundStarted, durationMs: Date.now() - roundStarted });
+
+    if (callWrites > 0) {
+      activity?.({
+        kind: "result",
+        status: "ok",
+        title: `Fix call ${callIndex}/2 done`,
+        text: `The model rewrote ${callWrites} file(s).`,
+        startedAt: callStarted,
+        durationMs: Date.now() - callStarted,
+      });
       break;
     }
-    activity?.({ kind: "result", status: "ok", title: `Fix round ${round} done`, text: `The model rewrote ${roundWrites} file(s).`, startedAt: roundStarted, durationMs: Date.now() - roundStarted });
+
+    log("dim", `  fix call ${callIndex}/2: no files changed`);
+    activity?.({
+      kind: "result",
+      status: "fail",
+      title: `Fix call ${callIndex}/2: no files changed`,
+      text:
+        callIndex === 1
+          ? callReads > 0
+            ? "The model read files and made no change. The read contents stay in the conversation; Anvil asks for the edit in one more model call."
+            : "The model made no file change. Anvil retries once with the file contents and the exact error."
+          : "The model still made no file change after the retry with the file contents and exact error.",
+      startedAt: callStarted,
+      durationMs: Date.now() - callStarted,
+    });
+    if (callIndex === 1) {
+      messages.push({ role: "user", content: buildFixRetryPrompt(spec, guardedFeedback.text, files) });
+      continue;
+    }
+    break;
   }
-  return writes;
+  void readAny;
+  return changedFiles.size;
 }
