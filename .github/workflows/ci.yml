@@ -94,7 +94,7 @@ jobs:
           $notes = @"
           Anvil $tag for Windows (Tauri 2 desktop app).
 
-          Download `anvil-windows.zip` and see `README.md` inside for steps. It contains:
+          Download ``anvil-windows.zip`` and see ``README.md`` inside for steps. It contains:
           - the NSIS installer (recommended, installs for the current user and adds a Start menu entry)
           - the MSI package
           - a portable folder (`Anvil.exe` plus its `server` folder)
@@ -107,7 +107,7 @@ jobs:
 
           The build is unsigned. Windows SmartScreen may warn the first time: choose More info, then Run anyway.
 
-          SHA-256 of `anvil-windows.zip`: $hash
+          SHA-256 of ``anvil-windows.zip``: $hash
           "@
           gh release view $tag *> $null
           if ($LASTEXITCODE -ne 0) {
