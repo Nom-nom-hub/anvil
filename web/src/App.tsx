@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ActivityEntry, BuildEvent, BuildMetrics, BuildStepState, FeedItem, McpTool, PackageData, PublicConfig, ServerMeta } from "./api";
 import { api, del, post } from "./api";
+import { formatBytes, updatePercent, useUpdater } from "./updater";
 import { BuildScreen } from "./screens/BuildScreen";
 import { ConnectScreen } from "./screens/ConnectScreen";
 import { ServersScreen } from "./screens/ServersScreen";
@@ -90,6 +91,14 @@ export function App() {
   const activeSlugRef = useRef<string | null>(null);
   const buildSlugRef = useRef<string | null>(null);
 
+  // In-app updates: silent check on launch, manual check on Model API, download + install.
+  const updater = useUpdater();
+  // Models the saved provider returned, used by the model dropdown on New server.
+  const [modelOptions, setModelOptions] = useState<string[]>([]);
+  const [modelsLoading, setModelsLoading] = useState(false);
+  const [modelSaving, setModelSaving] = useState(false);
+  const [modelError, setModelError] = useState<string | null>(null);
+
   const refreshServers = useCallback(async (): Promise<ServerMeta[]> => {
     const result = await api<{ servers: ServerMeta[]; serversDir: string }>("/api/servers");
     setServers(result.servers);
@@ -174,6 +183,29 @@ export function App() {
     };
   }, [loadServer]);
 
+  // Load the model list for the saved provider so New server can offer a model dropdown.
+  useEffect(() => {
+    if (!config?.provider || !config.baseUrl) {
+      setModelOptions([]);
+      return;
+    }
+    let cancelled = false;
+    setModelsLoading(true);
+    api<{ models: string[]; error?: string }>(`/api/provider/models?provider=${config.provider}&baseUrl=${encodeURIComponent(config.baseUrl)}`)
+      .then((result) => {
+        if (!cancelled) setModelOptions(result.models);
+      })
+      .catch(() => {
+        if (!cancelled) setModelOptions([]);
+      })
+      .finally(() => {
+        if (!cancelled) setModelsLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [config?.provider, config?.baseUrl]);
+
   useEffect(() => {
     if (!building) return;
     const timer = window.setInterval(() => setNow(Date.now()), 400);
@@ -184,6 +216,25 @@ export function App() {
     setScreen(next);
     window.history.replaceState(null, "", `#${next}`);
   }, []);
+
+  // Picking a model on New server saves it right away, so it sticks after a restart
+  // and the next build sends it to the engine.
+  const pickModel = useCallback(
+    async (nextModel: string): Promise<void> => {
+      if (!config?.provider || nextModel === config.model) return;
+      setModelSaving(true);
+      setModelError(null);
+      try {
+        const saved = await post<PublicConfig>("/api/config", { provider: config.provider, baseUrl: config.baseUrl ?? undefined, model: nextModel });
+        setConfig(saved);
+      } catch (error) {
+        setModelError(error instanceof Error ? error.message : "Could not save the model.");
+      } finally {
+        setModelSaving(false);
+      }
+    },
+    [config?.provider, config?.baseUrl, config?.model],
+  );
 
   // Keep the real OS window title in step with the open screen.
   useEffect(() => {
@@ -352,6 +403,23 @@ export function App() {
   const buildFiles = buildSlug && meta?.slug === buildSlug ? meta.files : [];
   const navTools = tools.length || meta?.tools.length || 0;
 
+  // Update bar under the toolbar: shown only when a newer release is found or installing.
+  const uinfo = updater.info;
+  const ustatus = updater.status;
+  const updateAvailable = Boolean(uinfo?.ok && uinfo.available);
+  const downloading = ustatus?.state === "downloading";
+  const installing = ustatus?.state === "installing";
+  const updateFailed = ustatus?.state === "error";
+  const showUpdateBar = (updateAvailable && !installing) || installing;
+  const updateBarText = installing
+    ? `Installing Anvil ${ustatus?.version ?? uinfo?.latest ?? ""}… Anvil closes and reopens when it is done.`
+    : downloading
+      ? `Downloading Anvil ${uinfo?.latest ?? ""} · ${formatBytes(ustatus?.received ?? 0)} of ${formatBytes(ustatus?.total ?? uinfo?.size)}`
+      : updateFailed
+        ? (ustatus?.error ?? "The update could not be downloaded.")
+        : `Anvil ${uinfo?.latest ?? ""} is ready${uinfo?.size ? ` · ${formatBytes(uinfo.size)}` : ""}`;
+  const updateProgress = updatePercent(ustatus);
+
   return (
     <div className="win">
       <header className="toolbar">
@@ -375,6 +443,27 @@ export function App() {
           <span className="engine-text">{engine.text}</span>
         </button>
       </header>
+
+      {showUpdateBar ? (
+        <div className={`update-bar${updateFailed ? " bad" : ""}`} id="updateBar" role="status" aria-live="polite">
+          <span className="update-text">{updateBarText}</span>
+          {downloading ? (
+            <>
+              <span className="update-track" aria-hidden="true">
+                <span className="update-fill" style={{ width: `${updateProgress}%` }} />
+              </span>
+              <span className="update-pct">{updateProgress}%</span>
+              <button className="btn sm" id="updateCancel" type="button" onClick={() => void updater.cancelUpdate()}>
+                Cancel
+              </button>
+            </>
+          ) : installing ? null : (
+            <button className="btn pri sm" id="updateNow" type="button" onClick={() => void updater.startUpdate()}>
+              {updateFailed ? "Try again" : "Update"}
+            </button>
+          )}
+        </div>
+      ) : null}
 
       <div className="app">
         <main className="main">
@@ -406,6 +495,11 @@ export function App() {
                 files={buildFiles}
                 rootName={buildSlug ?? meta?.slug ?? "server"}
                 error={buildError}
+                modelOptions={modelOptions}
+                modelsLoading={modelsLoading}
+                modelSaving={modelSaving}
+                modelError={modelError}
+                onPickModel={(name) => void pickModel(name)}
                 onBuild={() => void startBuild()}
                 onGo={go}
               />
@@ -431,7 +525,7 @@ export function App() {
               <ShipScreen meta={meta} pkg={pkg} loading={pkgLoading} onRefresh={() => refreshPackage(activeSlugRef.current ?? "")} onGo={go} />
             ) : null}
 
-            {screen === "connect" && config ? <ConnectScreen config={config} onConfigChange={setConfig} /> : null}
+            {screen === "connect" && config ? <ConnectScreen config={config} onConfigChange={setConfig} updater={updater} /> : null}
 
             {screen === "connect" && !config && !loadError ? (
               <div className="card">

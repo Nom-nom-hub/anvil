@@ -113,9 +113,7 @@ export function TestsScreen({ meta, tools, toolsError, testsRunning, testError, 
                       <div className="suite-fail" key={index}>{failure}</div>
                     ))}
                   </div>
-                  <span className={`rs${suite.failed > 0 ? " bad" : ""}`}>
-                    {suite.passed}/{suite.total}
-                  </span>
+                  <span className={`rs${suite.failed > 0 ? " bad" : ""}`}>{suite.passed}/{suite.total}</span>
                 </div>
               ))
             ) : (
@@ -125,9 +123,9 @@ export function TestsScreen({ meta, tools, toolsError, testsRunning, testError, 
             )}
           </div>
           <div className="card-b" style={{ borderTop: "1px solid var(--border)", display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
-            <button className="btn sm" type="button" onClick={onRunTests} disabled={testsRunning || meta.status === "failed"}>
+            <button className="btn sm" id="runTestsBtn" type="button" onClick={onRunTests} disabled={testsRunning || meta.status === "failed"}>
               <Icon name="flask" />
-              {testsRunning ? "Running tests…" : "Run the test suite again"}
+              {testsRunning ? "Running tests…" : "Run tests"}
             </button>
             <span className="small">
               {meta.testsRanAt ? `Last run ${new Date(meta.testsRanAt).toLocaleString()}` : "Not run from this screen yet"}
