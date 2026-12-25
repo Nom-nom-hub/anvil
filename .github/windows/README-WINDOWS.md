@@ -1,4 +1,4 @@
-# Anvil for Windows (v0.2.5)
+# Anvil for Windows (v0.2.6)
 
 Anvil is a local desktop app that builds and verifies MCP servers with your own model API.
 Nothing is sent anywhere except the model provider you choose.
@@ -9,9 +9,9 @@ You do not need this zip to install Anvil. The release has the installers as sep
 
 | File | What it is |
 | --- | --- |
-| `Anvil-Setup.exe` | The Windows installer under a stable name. Same file as `Anvil_0.2.5_x64-setup.exe`. |
-| `Anvil_0.2.5_x64-setup.exe` | NSIS installer for Windows 10 and Windows 11 (x64). Installs for the current user and adds a Start menu entry. |
-| `Anvil_0.2.5_x64_en-US.msi` | MSI package for the same app, for managed or scripted installs. |
+| `Anvil-Setup.exe` | The Windows installer under a stable name. Same file as `Anvil_0.2.6_x64-setup.exe`. |
+| `Anvil_0.2.6_x64-setup.exe` | NSIS installer for Windows 10 and Windows 11 (x64). Installs for the current user and adds a Start menu entry. |
+| `Anvil_0.2.6_x64_en-US.msi` | MSI package for the same app, for managed or scripted installs. |
 | `anvil-windows.zip` | The NSIS installer, the MSI, a portable copy and this README. |
 
 The portable copy is `portable/Anvil.exe` plus `portable/server/`. Keep the `server` folder next to
@@ -23,7 +23,7 @@ choose **More info**, then **Run anyway**.
 
 ## Install and run
 
-1. Run `Anvil-Setup.exe` (or `Anvil_0.2.5_x64-setup.exe`) and follow the installer.
+1. Run `Anvil-Setup.exe` (or `Anvil_0.2.6_x64-setup.exe`) and follow the installer.
 2. Open **Anvil** from the Start menu.
 3. The window opens maximized, with the normal Windows title bar and no sidebar. A dark
    "Starting Anvil…" screen appears at once. The window then opens the app with one toolbar row
@@ -48,6 +48,14 @@ downloads it if it is missing.
 ## In-app updates
 
 On launch, and when you press **Check for updates** on the Model API screen, Anvil asks GitHub for the latest release. If a newer version exists, a small bar under the toolbar says "Anvil <version> is ready" with the size and an **Update** button. Press **Update** to download the installer (you see a progress bar and can press **Cancel**). Anvil checks the file, runs it silently, closes, and opens the new version by itself. Your servers, models and keys stay in `%USERPROFILE%\Anvil` and in Windows Credential Manager. Anvil never installs an update unless you press **Update**.
+
+## What changed in v0.2.6
+
+- **Use this server** on a built server's Tools page. Press the button to open a short panel with three targets: Claude Desktop, Cursor and VS Code. Pick a target and Anvil finds the app's config file, creates it if it is missing, and merges the server entry into `mcpServers` without touching other servers. An existing file is backed up next to itself as `<name>.backup-<date>` before writing. The entry uses the `node` command and the real absolute path of the server's launch script (`dist\server.js` inside the server folder).
+- The panel shows the exact entry as copyable text, a plain line that the app must be restarted, and a **Copy config** button. If the target app's folder is missing, one plain line says so and Anvil never creates a wrong folder. If the config file cannot be parsed, Anvil does not rewrite it: it says so and shows the entry to copy.
+- The target config files are `%APPDATA%\Claude\claude_desktop_config.json` for Claude Desktop, `%USERPROFILE%\.cursor\mcp.json` for Cursor, and `%APPDATA%\Code\User\mcp.json` for VS Code.
+- **Try a tool** on the Tools page. The selected tool's real schema becomes simple inputs: text, number, true/false, and a JSON box for anything else. Press **Run** to call the built server over MCP stdio. The real result shows in the build-feed style with status, call duration and the **Untrusted text in result** chip when flagged. A missing required field shows one plain line, not a raw error.
+- The toolbar, dark look, one-line build status and page layout are unchanged.
 
 ## What changed in v0.2.5
 
