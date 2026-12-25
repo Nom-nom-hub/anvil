@@ -28,6 +28,36 @@ pub fn health_url(port: u16) -> String {
     format!("http://127.0.0.1:{port}/api/health")
 }
 
+/// Plain message shown at startup when the server runs but its template files are missing.
+pub const TEMPLATE_MISSING_MESSAGE: &str =
+    "Anvil could not start the project template. A file it needs is missing from the install. Reinstall Anvil.";
+
+/// Result of reading `/api/health`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HealthState {
+    /// Server is up and its project template files resolve.
+    Ready,
+    /// Server is up but reports missing template files.
+    TemplatesMissing,
+    /// Server is not up yet, or gave an unexpected answer.
+    NotReady,
+}
+
+/// Reads the health JSON text. The server sends
+/// `{"ok":true,"templates":{"ok":true,"path":"...","files":19,"missing":[]}}`.
+pub fn classify_health(response: &str) -> HealthState {
+    if !response.contains("\"ok\":true") {
+        return HealthState::NotReady;
+    }
+    if response.contains("\"templates\":{\"ok\":true") {
+        return HealthState::Ready;
+    }
+    if response.contains("\"templates\":{\"ok\":false") {
+        return HealthState::TemplatesMissing;
+    }
+    HealthState::NotReady
+}
+
 /// Server folder candidates in the order they are tried:
 /// 1. `<resource_dir>/server` (installed app; Tauri's resource folder)
 /// 2. `<exe_dir>/server` (portable folder, installer folder)
@@ -256,6 +286,19 @@ mod tests {
         assert!(url.starts_with("http://127.0.0.1:43123/"));
         assert!(url.ends_with('/'));
         assert_eq!(url.matches('/').count(), 3);
+    }
+
+    #[test]
+    fn classify_health_reads_ok_and_templates() {
+        let ready = "HTTP/1.1 200 OK\r\n\r\n{\"ok\":true,\"templates\":{\"ok\":true,\"path\":\"C:\\\\Anvil\\\\server\\\\templates\",\"files\":19,\"missing\":[]}}";
+        assert_eq!(classify_health(ready), HealthState::Ready);
+        let missing = "{\"ok\":true,\"templates\":{\"ok\":false,\"path\":\"C:\\\\Anvil\\\\server\\\\templates\",\"files\":0,\"missing\":[\"example-tool.ts\"]}}";
+        assert_eq!(classify_health(missing), HealthState::TemplatesMissing);
+        // Old server answers without a templates field, or nothing at all yet.
+        assert_eq!(classify_health("{\"ok\":true}"), HealthState::NotReady);
+        assert_eq!(classify_health(""), HealthState::NotReady);
+        assert_eq!(classify_health("{\"ok\":false}"), HealthState::NotReady);
+        assert!(TEMPLATE_MISSING_MESSAGE.contains("Reinstall Anvil"));
     }
 
     #[test]
