@@ -135,7 +135,7 @@ export interface BuildMetrics {
   tools: number;
   testsPassed: number;
   testsTotal: number;
-  failures: number;
+  securityFindings: number;
   attempts: number;
 }
 
