@@ -6,6 +6,7 @@ import { STEP_DEFS, buildManager } from "./build/pipeline.js";
 import { runProjectTests } from "./build/verify.js";
 import { callMcpTool, listMcpTools } from "./mcp.js";
 import { clearProviderKey, listProviderModels, publicConfig, saveModelConfig, testProviderConnection } from "./model-config.js";
+import { requestShutdown } from "./lifecycle.js";
 import { anvilHome, serversDir } from "./paths.js";
 import { getServer, listServers, resolveProjectDir, updateServerAfterTest } from "./projects.js";
 import { PROVIDER_DEFS } from "./providers/index.js";
@@ -102,6 +103,22 @@ async function handleApi(req: IncomingMessage, res: ServerResponse, url: URL): P
 
   if (method === "GET" && pathname === "/api/health") {
     sendJson(res, 200, { ok: true });
+    return;
+  }
+
+  // Used only by the desktop shell (ANVIL_SHELL=1). A browser request always carries an
+  // Origin header for cross-site POSTs, so it cannot stop a running Anvil by accident.
+  if (method === "POST" && pathname === "/api/shutdown") {
+    if (process.env.ANVIL_SHELL !== "1") {
+      sendJson(res, 404, { error: "Shutdown is not enabled." });
+      return;
+    }
+    if (req.headers.origin) {
+      sendJson(res, 403, { error: "Shutdown is only allowed from the desktop shell." });
+      return;
+    }
+    sendJson(res, 200, { ok: true });
+    requestShutdown();
     return;
   }
 
