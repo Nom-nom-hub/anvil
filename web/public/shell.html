@@ -1,0 +1,271 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Anvil</title>
+    <style>
+      :root {
+        --bg: #08090a;
+        --panel: #101316;
+        --line: #1e2429;
+        --text: #f1f3f0;
+        --muted: #9aa5a1;
+        --accent: #6ee7c8;
+        --danger: #f5a3a3;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+        background: var(--bg);
+        color: var(--text);
+        font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+        overflow: hidden;
+        user-select: none;
+      }
+      body {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+      main {
+        width: min(520px, calc(100% - 48px));
+        padding: 36px 36px 32px;
+        background: var(--panel);
+        border: 1px solid var(--line);
+        border-radius: 16px;
+      }
+      .mark {
+        display: block;
+        width: 56px;
+        height: 56px;
+        margin-bottom: 22px;
+      }
+      .title {
+        margin: 0 0 6px;
+        font-size: 22px;
+        font-weight: 600;
+        letter-spacing: -0.01em;
+      }
+      .status-row {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        margin-top: 18px;
+      }
+      .dot {
+        width: 9px;
+        height: 9px;
+        flex: none;
+        border-radius: 50%;
+        background: var(--accent);
+        animation: pulse 1.2s ease-in-out infinite;
+      }
+      @keyframes pulse {
+        0%,
+        100% {
+          opacity: 0.25;
+          transform: scale(0.85);
+        }
+        50% {
+          opacity: 1;
+          transform: scale(1);
+        }
+      }
+      #status {
+        margin: 0;
+        font-size: 15px;
+        font-weight: 500;
+      }
+      #detail {
+        margin: 10px 0 0;
+        font-size: 13px;
+        line-height: 1.5;
+        color: var(--muted);
+      }
+      #error-view {
+        display: none;
+      }
+      #error-message {
+        margin: 18px 0 0;
+        font-size: 15px;
+        line-height: 1.55;
+      }
+      .log-label {
+        margin: 18px 0 6px;
+        font-size: 12px;
+        text-transform: uppercase;
+        letter-spacing: 0.08em;
+        color: var(--muted);
+      }
+      #log-path {
+        margin: 0;
+        padding: 10px 12px;
+        font-family: Consolas, "Cascadia Mono", ui-monospace, monospace;
+        font-size: 12.5px;
+        line-height: 1.5;
+        color: var(--text);
+        background: #0b0d0f;
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        word-break: break-all;
+        user-select: text;
+      }
+      .actions {
+        display: flex;
+        gap: 10px;
+        margin-top: 24px;
+      }
+      button {
+        font: inherit;
+        font-size: 14px;
+        font-weight: 600;
+        padding: 9px 18px;
+        border-radius: 8px;
+        cursor: pointer;
+        border: 1px solid var(--line);
+        background: transparent;
+        color: var(--text);
+      }
+      button:hover {
+        border-color: #2c353b;
+        background: #14181b;
+      }
+      button.primary {
+        background: var(--accent);
+        border-color: var(--accent);
+        color: #06231c;
+      }
+      button.primary:hover {
+        background: #8bf0d6;
+        border-color: #8bf0d6;
+      }
+      button:focus-visible {
+        outline: 2px solid var(--accent);
+        outline-offset: 2px;
+      }
+    </style>
+    <script>
+      // The Rust shell drives this page with window.eval calls:
+      //   window.__anvilStatus(text, detail?)  - starting / still starting
+      //   window.__anvilError(message, logPath) - plain failure screen
+      //   window.__anvilReset()                 - back to the starting screen
+      // State is kept on window and rendered as soon as the body exists, so an
+      // update that arrives before the page finishes loading is not lost.
+      window.__anvilState = {
+        mode: "starting",
+        status: "Starting Anvil…",
+        detail: "The local Anvil server is starting. This can take a moment on the first run.",
+        message: "",
+        logPath: "",
+      };
+
+      window.__anvilRender = function () {
+        var body = document.body;
+        if (!body) return;
+        var state = window.__anvilState;
+        var starting = document.getElementById("starting-view");
+        var failure = document.getElementById("error-view");
+        if (!starting || !failure) return;
+        if (state.mode === "error") {
+          starting.style.display = "none";
+          failure.style.display = "block";
+          document.getElementById("error-message").textContent = state.message;
+          document.getElementById("log-path").textContent = state.logPath;
+        } else {
+          failure.style.display = "none";
+          starting.style.display = "block";
+          document.getElementById("status").textContent = state.status;
+          document.getElementById("detail").textContent = state.detail;
+        }
+      };
+
+      window.__anvilStatus = function (status, detail) {
+        var state = window.__anvilState;
+        state.mode = "starting";
+        state.status = status;
+        if (typeof detail === "string") state.detail = detail;
+        window.__anvilRender();
+      };
+
+      window.__anvilReset = function () {
+        var state = window.__anvilState;
+        state.mode = "starting";
+        state.status = "Starting Anvil…";
+        state.detail = "The local Anvil server is starting. This can take a moment on the first run.";
+        state.message = "";
+        state.logPath = "";
+        window.__anvilRender();
+      };
+
+      window.__anvilError = function (message, logPath) {
+        var state = window.__anvilState;
+        state.mode = "error";
+        state.message = message;
+        state.logPath = logPath;
+        window.__anvilRender();
+      };
+
+      window.__anvilInvoke = function (command) {
+        try {
+          if (window.__TAURI__ && window.__TAURI__.core && window.__TAURI__.core.invoke) {
+            window.__TAURI__.core.invoke(command);
+          }
+        } catch (error) {
+          /* no shell bridge (for example when this page is opened in a browser) */
+        }
+      };
+
+      window.__anvilRetry = function () {
+        window.__anvilReset();
+        window.__anvilInvoke("retry_start");
+      };
+
+      window.__anvilQuit = function () {
+        window.__anvilInvoke("quit_app");
+      };
+
+      document.addEventListener("DOMContentLoaded", function () {
+        window.__anvilRender();
+      });
+    </script>
+  </head>
+  <body>
+    <main>
+      <svg class="mark" viewBox="0 0 256 256" aria-hidden="true">
+        <rect x="0" y="0" width="256" height="256" rx="54" fill="#0b0c0e" stroke="#1e2429" stroke-width="4" />
+        <g fill="#6ee7c8">
+          <rect x="40" y="72" width="176" height="36" rx="9" />
+          <polygon points="42,72 8,94 42,108" />
+          <polygon points="102,108 154,108 142,150 114,150" />
+          <polygon points="84,150 172,150 198,196 58,196" />
+          <rect x="46" y="196" width="164" height="24" rx="7" />
+        </g>
+      </svg>
+
+      <section id="starting-view">
+        <h1 class="title">Anvil</h1>
+        <div class="status-row">
+          <span class="dot" aria-hidden="true"></span>
+          <p id="status" role="status" aria-live="polite">Starting Anvil…</p>
+        </div>
+        <p id="detail">The local Anvil server is starting. This can take a moment on the first run.</p>
+      </section>
+
+      <section id="error-view" role="alert">
+        <h1 class="title">Anvil could not start</h1>
+        <p id="error-message"></p>
+        <p class="log-label">Log file</p>
+        <p id="log-path"></p>
+        <div class="actions">
+          <button type="button" class="primary" onclick="window.__anvilRetry()">Retry</button>
+          <button type="button" onclick="window.__anvilQuit()">Quit</button>
+        </div>
+      </section>
+    </main>
+  </body>
+</html>
